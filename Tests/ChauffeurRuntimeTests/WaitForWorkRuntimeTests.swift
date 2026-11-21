@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import ChauffeurCore
+import CChauffeur
 @testable import ChauffeurRuntimeKit
 
 /// A coordinator that ends its turn with `chauffeurctl wait-for-work` running is
@@ -64,6 +65,57 @@ struct WaitForWorkRuntimeTests {
         #expect(printed.contains("Result from “Audit worker”") && printed.contains("Pods audited") && printed.contains("task data"))
         try await fixture.wait { try await fixture.session().waiting == nil }
         _ = try await fixture.stop()
+    }
+
+    /// A stand-in service: each connection reads one request and gets `answer` for it,
+    /// or is dropped without an answer when `answer` returns nil.
+    private func fakeService(_ path: String, connections: Int, answer: @escaping @Sendable (Int, IPCRequest) -> IPCResponse?) -> Task<[String], Never> {
+        let listener = chauffeur_unix_listen(path)
+        return Task.detached {
+            defer { POSIX.close(listener) }
+            var methods: [String] = []
+            for index in 0..<connections {
+                let accepted = POSIX.accept(listener)
+                guard accepted >= 0 else { break }
+                let connection = SocketConnection(descriptor: accepted)
+                guard let request = try? await connection.receiveAsync(IPCRequest.self) else { connection.close(); continue }
+                methods.append(request.method)
+                if let response = answer(index, request) { try? await connection.sendAsync(response) }
+                connection.close()
+            }
+            return methods
+        }
+    }
+
+    @Test func aWaitThatLosesTheServiceReconnectsAndKeepsWaiting() async throws {
+        let ctl = try #require(ctl)
+        let path = "/tmp/chauffeur-wait-\(UUID().uuidString.prefix(8)).sock"
+        defer { unlink(path) }
+        var report = WorkReport(reason: .work); report.queuedMessages = 1
+        let reportValue = try JSONValue.from(report)
+        // The first connection drops mid-wait, as when Chauffeur restarts for an update.
+        let service = fakeService(path, connections: 2) { index, request in index == 0 ? nil : IPCResponse(id: request.id, result: reportValue) }
+        let process = Process(); process.executableURL = ctl
+        process.arguments = ["wait-for-work", "--timeout", "5"]
+        process.environment = ["CHAUFFEUR_SESSION_TOKEN": "token", "CHAUFFEUR_SOCKET": path, "CHAUFFEUR_WAIT_RECONNECT_SECONDS": "20"]
+        let (status, printed) = try await run(process)
+        #expect(await service.value == ["waitForWork", "waitForWork"])
+        #expect(status == 0 && printed.contains("1 waiting message"), "\(printed)")
+    }
+
+    @Test func aWaitGivesUpWhenTheServiceDoesNotComeBack() async throws {
+        let ctl = try #require(ctl)
+        let path = "/tmp/chauffeur-wait-\(UUID().uuidString.prefix(8)).sock"
+        let service = fakeService(path, connections: 1) { _, _ in nil }
+        let process = Process(); process.executableURL = ctl
+        process.arguments = ["wait-for-work", "--timeout", "5"]
+        process.environment = ["CHAUFFEUR_SESSION_TOKEN": "token", "CHAUFFEUR_SOCKET": path, "CHAUFFEUR_WAIT_RECONNECT_SECONDS": "2"]
+        let waiter = Task { [process] in try await run(process) }
+        // The service drops the wait and never comes back.
+        _ = await service.value
+        unlink(path)
+        let (status, printed) = try await waiter.value
+        #expect(status == 1 && printed.contains("chauffeur_inbox"))
     }
 
     @Test func anUnreachableServiceFailsFastWithTheFallback() async throws {

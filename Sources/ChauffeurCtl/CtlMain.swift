@@ -167,19 +167,39 @@ import ChauffeurCore
         watchdog.schedule(deadline: .now() + 2, repeating: 2)
         watchdog.setEventHandler { if getppid() != parent { exit(2) } }
         watchdog.resume()
-        let params: JSONValue = .object(["token": .string(token), "timeoutSeconds": .number(Double(minutes * 60)),
-                                         "milestones": .bool(!args.contains("--no-milestones")), "processID": .number(Double(getpid())),
-                                         "unmentionedMailOnly": .bool(json)])
-        do {
-            let result = try await RuntimeClient.call(IPCRequest("waitForWork", params: params), socketPath: socket, responseTimeout: minutes * 60 + 60)
-            let report = try result.decode(WorkReport.self)
-            print(json ? WorkReportFormatter.json(report) : WorkReportFormatter.text(report))
-            // A replaced wait has nothing to report and isn't a failure: Claude Code shows any other status as one.
-            return report.reason == .ended ? 2 : 0
-        } catch let error as ChauffeurError where error.code == "socket_failed" || error.code == "connection_closed" || error.code == "service_unavailable" {
-            return fail("Chauffeur: cannot reach the Chauffeur service from this shell. A sandbox may block it; wait with chauffeur_inbox instead.")
-        } catch {
-            return fail("Chauffeur: wait-for-work failed (\((error as? ChauffeurError)?.code ?? "error")). Wait with chauffeur_inbox instead.")
+        let deadline = Date().addingTimeInterval(TimeInterval(minutes * 60))
+        // Set once a connection that was answering drops, usually because the service
+        // restarted for an update. The wait lives in the service, so ask again.
+        var reconnectUntil: Date?
+        let reconnectWindow = ProcessInfo.processInfo.environment["CHAUFFEUR_WAIT_RECONNECT_SECONDS"].flatMap(TimeInterval.init) ?? 180
+        while true {
+            let remaining = Int(deadline.timeIntervalSinceNow.rounded(.up))
+            guard remaining > 0 else {
+                var timeout = WorkReport(reason: .timeout); timeout.timeoutMinutes = minutes
+                print(json ? WorkReportFormatter.json(timeout) : WorkReportFormatter.text(timeout)); return 0
+            }
+            let params: JSONValue = .object(["token": .string(token), "timeoutSeconds": .number(Double(remaining)),
+                                             "milestones": .bool(!args.contains("--no-milestones")), "processID": .number(Double(getpid())),
+                                             "unmentionedMailOnly": .bool(json)])
+            do {
+                let result = try await RuntimeClient.call(IPCRequest("waitForWork", params: params), socketPath: socket, responseTimeout: remaining + 60)
+                let report = try result.decode(WorkReport.self)
+                print(json ? WorkReportFormatter.json(report) : WorkReportFormatter.text(report))
+                // A replaced wait has nothing to report and isn't a failure: Claude Code shows any other status as one.
+                return report.reason == .ended ? 2 : 0
+            } catch let error as ChauffeurError where ["socket_failed", "connection_closed", "service_unavailable", "unauthorized"].contains(error.code) {
+                // A refused first connection is a sandbox or a stopped service: say so at once.
+                // A restarting service may also briefly not know the session is live yet.
+                if reconnectUntil == nil, error.code == "connection_closed" { reconnectUntil = Date().addingTimeInterval(reconnectWindow) }
+                guard let until = reconnectUntil, Date() < until else {
+                    return fail(error.code == "unauthorized"
+                        ? "Chauffeur: wait-for-work failed (unauthorized). Wait with chauffeur_inbox instead."
+                        : "Chauffeur: cannot reach the Chauffeur service from this shell. A sandbox may block it; wait with chauffeur_inbox instead.")
+                }
+                try? await Task.sleep(for: .seconds(1))
+            } catch {
+                return fail("Chauffeur: wait-for-work failed (\((error as? ChauffeurError)?.code ?? "error")). Wait with chauffeur_inbox instead.")
+            }
         }
     }
     private static func execPayload(_ args: [String]) throws {
