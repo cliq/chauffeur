@@ -59,6 +59,25 @@ public enum Platform {
     /// rather than `SIG_IGN`: exec resets handlers to the default, while an ignored SIGPIPE
     /// would carry into every shell, agent and git child (`yes | head` would never stop).
     /// Does nothing on macOS, where sockets opt out individually.
+    /// Raises the soft open-file limit toward `target`, never past the hard limit or
+    /// lowering it. launchd starts agents with a soft limit of 256, which a busy runtime
+    /// (sessions, waits, watchers, Git) can exhaust, failing unrelated reads. Kept well
+    /// below huge limits: code that loops to the limit would crawl. Returns the soft limit.
+    @discardableResult
+    public static func raiseOpenFileLimit(to target: UInt64 = 8192) -> UInt64? {
+        #if os(Linux)
+        let resource = __rlimit_resource_t(RLIMIT_NOFILE.rawValue)
+        #else
+        let resource = RLIMIT_NOFILE
+        #endif
+        var limit = rlimit()
+        guard getrlimit(resource, &limit) == 0 else { return nil }
+        let wanted = min(rlim_t(target), limit.rlim_max)
+        guard limit.rlim_cur < wanted else { return UInt64(limit.rlim_cur) }
+        var raised = limit; raised.rlim_cur = wanted
+        return UInt64(setrlimit(resource, &raised) == 0 ? wanted : limit.rlim_cur)
+    }
+
     public static func installNoOpSIGPIPEHandler() {
         #if os(Linux)
         signal(SIGPIPE) { _ in }

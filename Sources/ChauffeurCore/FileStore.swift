@@ -56,6 +56,11 @@ public actor FileStore {
     private var watcher: MetadataWatcher?
     private var watcherError: ChauffeurError?
     private var lastWatcherRetry = ContinuousClock.now
+    private var lastFailedReadRetry = ContinuousClock.now
+    private var failedReadRetryInterval: Duration = .seconds(5)
+    /// Folders whose last read failed; a later refresh reads them again.
+    private var failedReads = Set<String>()
+    func setFailedReadRetryInterval(_ interval: Duration) { failedReadRetryInterval = interval }
     private var loaded = false
     private var recordCache: [String: Any] = [:]
     private var directoryCache: [String: Result<[URL], ChauffeurError>] = [:]
@@ -97,6 +102,12 @@ public actor FileStore {
             restartWatcher(); changes.rescan = true
         }
         changes.paths.formUnion(localChanges); localChanges.removeAll()
+        // A folder that couldn't be read (often a passing condition such as running
+        // out of file descriptors) is read again rather than staying missing.
+        if !failedReads.isEmpty, ContinuousClock.now - lastFailedReadRetry >= failedReadRetryInterval {
+            lastFailedReadRetry = .now
+            changes.paths.formUnion(failedReads); failedReads.removeAll()
+        }
         guard loaded && !changes.rescan else {
             recordCache.removeAll(); directoryCache.removeAll()
             return scan()
@@ -604,8 +615,9 @@ public actor FileStore {
             guard values.isDirectory == true && values.isSymbolicLink != true else { throw ChauffeurError("invalid_record", "Metadata directory must not be a symlink") }
             result = .success(try manager.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey], options: [.skipsHiddenFiles]).sorted { $0.path < $1.path })
         }
-        catch { result = .failure(ChauffeurError("unreadable_directory", "Cannot read directory", path: url.path)) }
+        catch { result = .failure(ChauffeurError("unreadable_directory", "Cannot read directory" + Self.systemReason(error), path: url.path)) }
         directoryCache[url.path] = result
+        if case .failure = result { failedReads.insert(url.path) }
         switch result { case .success(let children): return children; case .failure(let error): errors.append(error); return [] }
     }
     private func directories(_ url: URL, errors: inout [ChauffeurError]) -> [URL] {
@@ -615,6 +627,15 @@ public actor FileStore {
         }
     }
     private func files(_ url: URL, errors: inout [ChauffeurError]) -> [URL] { children(url, errors: &errors).filter { $0.pathExtension == "json" } }
+    /// The operating system's reason, such as " (Too many open files)", or "" when there is none.
+    static func systemReason(_ error: Error) -> String {
+        var current: NSError? = error as NSError
+        while let nsError = current {
+            if nsError.domain == NSPOSIXErrorDomain, let message = strerror(Int32(nsError.code)) { return " (\(String(cString: message)))" }
+            current = nsError.userInfo[NSUnderlyingErrorKey] as? NSError
+        }
+        return ""
+    }
     private static func safeError(_ error: Error) -> String {
         // Decoding errors can embed corrupt file contents. Never copy them to UI/logs.
         if error is DecodingError { return "Invalid JSON or record schema" }

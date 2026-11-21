@@ -29,6 +29,7 @@ import ChauffeurRuntimeKit
             }
             logs = try? RuntimeLogStore(root: RuntimeLogStore.directory(for: root))
             Platform.installNoOpSIGPIPEHandler()
+            Platform.raiseOpenFileLimit()
             let executable = try Platform.currentExecutable()
             let identity = try RuntimeIdentity(executable: executable, dataRoot: root)
             let ctl = executable.deletingLastPathComponent().appendingPathComponent("chauffeurctl").path

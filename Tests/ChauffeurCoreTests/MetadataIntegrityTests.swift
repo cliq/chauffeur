@@ -3,6 +3,23 @@ import Testing
 @testable import ChauffeurCore
 
 struct MetadataIntegrityTests {
+    @Test func aFolderThatCouldNotBeReadIsReadAgainOnALaterRefresh() async throws {
+        let fixture = try await MetadataFixture.make(); defer { fixture.cleanup() }
+        let projects = fixture.root.appendingPathComponent("projects")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: projects.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: projects.path) }
+        let failed = await fixture.store.reload()
+        #expect(failed.projects.isEmpty)
+        let error = try #require(failed.errors.first { $0.path?.hasSuffix("/projects") == true }, "\(failed.errors)")
+        #expect(error.code == "unreadable_directory" && error.message.contains("Permission denied"), "Says why: \(error.message)")
+
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: projects.path)
+        await fixture.store.setFailedReadRetryInterval(.zero)
+        let recovered = await fixture.store.refresh()
+        #expect(recovered.projects.map(\.value.id) == [fixture.project.value.id])
+        #expect(!recovered.errors.contains { $0.path?.hasSuffix("/projects") == true })
+    }
+
     @Test func presetSetDeletionPreservesProfilesAndHistoryAndRejectsLinkedProjects() async throws {
         let fixture = try await MetadataFixture.make(); defer { fixture.cleanup() }
         let session = try await fixture.store.save(fixture.session())

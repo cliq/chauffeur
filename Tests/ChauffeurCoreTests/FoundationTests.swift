@@ -3,6 +3,13 @@ import Testing
 @testable import ChauffeurCore
 
 struct FoundationTests {
+    @Test func theOpenFileLimitIsRaisedButNeverLowered() throws {
+        let before = try #require(Platform.raiseOpenFileLimit(to: 16))
+        #expect(before > 16, "A low target leaves the current limit alone")
+        // Asking for the current limit changes nothing; raising it would leak into other tests.
+        #expect(Platform.raiseOpenFileLimit(to: before) == before)
+    }
+
     func temporaryDirectory() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("chauffeur-tests-\(UUID())")
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
