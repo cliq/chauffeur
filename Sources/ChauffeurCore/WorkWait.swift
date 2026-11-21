@@ -41,8 +41,11 @@ public struct WorkReport: Codable, Equatable, Sendable {
         public var delegationID: UUID
         public var worker: String
         public var state: SessionState
-        public init(delegationID: UUID, worker: String, state: SessionState) {
-            self.delegationID = delegationID; self.worker = worker; self.state = state
+        /// Set when the worker ended its turn to wait for a message: who it waits for
+        /// ("you", a quoted title, or "any session"). It continues once that arrives.
+        public var awaitingMessageFrom: [String]?
+        public init(delegationID: UUID, worker: String, state: SessionState, awaitingMessageFrom: [String]? = nil) {
+            self.delegationID = delegationID; self.worker = worker; self.state = state; self.awaitingMessageFrom = awaitingMessageFrom
         }
     }
     /// Printed results are delivered and acknowledged by the wait itself; the
@@ -86,7 +89,11 @@ public enum WorkReportFormatter {
         }
         if !report.workers.isEmpty { lines.append("") }
         for worker in report.workers {
-            lines.append("Worker “\(worker.worker)” is now \(worker.state.label.lowercased()) (delegationID \(worker.delegationID.uuidString)). Check chauffeur_delegation_status.")
+            if let senders = worker.awaitingMessageFrom, !senders.isEmpty {
+                lines.append("Worker “\(worker.worker)” ended its turn to wait for a message from \(senders.joined(separator: " or ")) (delegationID \(worker.delegationID.uuidString)). It isn't finished: it continues when that message arrives.")
+            } else {
+                lines.append("Worker “\(worker.worker)” is now \(worker.state.label.lowercased()) (delegationID \(worker.delegationID.uuidString)). Check chauffeur_delegation_status.")
+            }
         }
         if report.queuedMessages > 0 {
             lines += ["", "\(count(report.queuedMessages, "more message")) waiting. Call chauffeur_inbox to read them."]

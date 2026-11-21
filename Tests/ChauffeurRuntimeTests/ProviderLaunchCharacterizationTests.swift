@@ -196,7 +196,7 @@ struct ProviderLaunchCharacterizationTests {
         #expect(await fixture.runtime.messageWake(for: session(.opencode, root: root)) == .plugin)
         #expect(await fixture.runtime.messageWake(for: session(.pi, root: root)) == .plugin)
         var worker = session(.claude, root: root, version: "2.1.278 (Claude Code)"); worker.parentID = UUID()
-        #expect(!(await fixture.runtime.messageWake(for: worker).arms), "An idle worker would look finished to its coordinator")
+        #expect(await fixture.runtime.messageWake(for: worker).arms, "Its coordinator sees a waiting worker as waiting, not finished")
         var basic = session(.claude, root: root, version: "2.1.278 (Claude Code)"); basic.launch.preset.integration = .unavailable
         #expect(!(await fixture.runtime.messageWake(for: basic).arms))
         #expect(!(await fixture.runtime.messageWake(for: session(.codex, root: root, version: "2.1.278 (Claude Code)")).arms))

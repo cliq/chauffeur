@@ -97,6 +97,56 @@ struct WorkWaitTests {
         #expect(WorkReportFormatter.text(report).contains("is now failed"))
     }
 
+    @Test func aWorkerWaitingForAMessageIsReportedOnceAsWaitingThenAsFinished() async throws {
+        var f = try await fixture(); defer { f.cleanup() }
+        let (ledger, token) = (f.ledger, f.token)
+        // The worker asks its coordinator to wake it, then ends its turn.
+        try await f.ledger.awaitMessage(caller: f.worker, from: f.coordinator.sessionID, until: Date().addingTimeInterval(Ledger.replyWaitLimit))
+        let first = Task { try await ledger.waitForWork(token: token, milestones: true, timeoutSeconds: 60) }
+        try await waiting(f.ledger)
+        f.child.state = .turnFinished
+        try await f.ledger.register(f.child)
+        let waitingReport = try await first.value
+        #expect(waitingReport.workers == [WorkReport.Worker(delegationID: f.delegation.id, worker: "Dependency audit", state: .turnFinished, awaitingMessageFrom: ["you"])])
+        let text = WorkReportFormatter.text(waitingReport)
+        #expect(text.contains("wait for a message from you") && text.contains("isn't finished"))
+
+        // Waiting again while it still waits doesn't return at once.
+        let timedOut = try await f.ledger.waitForWork(token: f.token, milestones: true, timeoutSeconds: 1)
+        #expect(timedOut.reason == .timeout)
+
+        // The answer wakes it; when it finishes its turn without the wait, that is news.
+        let second = Task { try await ledger.waitForWork(token: token, milestones: true, timeoutSeconds: 60) }
+        try await waiting(f.ledger)
+        _ = try await f.ledger.send(caller: f.coordinator, recipientID: f.worker.sessionID, body: "Console is back", retryKey: "back")
+        _ = try await f.ledger.inbox(caller: f.worker)
+        #expect(try await !f.ledger.isAwaitingMessage(sessionID: f.worker.sessionID))
+        f.child.state = .running
+        try await f.ledger.register(f.child)
+        f.child.state = .turnFinished
+        try await f.ledger.register(f.child)
+        let finished = try await second.value
+        #expect(finished.workers == [WorkReport.Worker(delegationID: f.delegation.id, worker: "Dependency audit", state: .turnFinished)])
+    }
+
+    @Test func aCoordinatorWaitsOnlyForWorkersAwaitingSomeoneElse() async throws {
+        let f = try await fixture(); defer { f.cleanup() }
+        let until = Date().addingTimeInterval(Ledger.replyWaitLimit)
+        try await f.ledger.awaitMessage(caller: f.worker, from: f.peer.sessionID, until: until)
+        #expect(try await f.ledger.isAwaitingOnlyOthers(sessionID: f.worker.sessionID, besides: f.coordinator.sessionID))
+        try await f.ledger.awaitMessage(caller: f.worker, from: nil, until: until)
+        #expect(try await !f.ledger.isAwaitingOnlyOthers(sessionID: f.worker.sessionID, besides: f.coordinator.sessionID), "The coordinator could answer")
+    }
+
+    @Test func aFollowUpEndsTheWorkersOldWaits() async throws {
+        let f = try await fixture(); defer { f.cleanup() }
+        try await f.ledger.awaitMessage(caller: f.worker, from: f.peer.sessionID, until: Date().addingTimeInterval(Ledger.replyWaitLimit))
+        let (receipt, _) = try await f.ledger.reserveOperation(caller: f.coordinator, delegationID: f.delegation.id, kind: "follow_up", arguments: .object(["expectedTurnID": .string(f.delegation.currentTurnID.uuidString)]), retryKey: "fix")
+        var operation = receipt
+        _ = try await f.ledger.beginTurn(caller: f.coordinator, operation: &operation, retryKey: "fix")
+        #expect(try await !f.ledger.isAwaitingMessage(sessionID: f.worker.sessionID))
+    }
+
     @Test func milestonesWakeButActivityTextDoesNot() async throws {
         var f = try await fixture(); defer { f.cleanup() }
         let path = f.root.appendingPathComponent("progress.json")

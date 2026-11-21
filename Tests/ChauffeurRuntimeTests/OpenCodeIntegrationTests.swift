@@ -311,7 +311,9 @@ struct OpenCodeHookCommandTests {
         // Idle without a report for this turn (e.g. a follow-up it answered in text): it will not report.
         worker.state = .turnFinished
         #expect(!RuntimeCoordinator.isOpenWorker(item, child: worker))
+        #expect(RuntimeCoordinator.isOpenWorker(item, child: worker, awaitingMessage: true), "Idle only until the message it waits for arrives")
         worker.state = .exited
+        #expect(!RuntimeCoordinator.isOpenWorker(item, child: worker, awaitingMessage: true))
         #expect(!RuntimeCoordinator.isOpenWorker(item, child: worker))
         worker.state = .running; item.state = .resultReported
         #expect(!RuntimeCoordinator.isOpenWorker(item, child: worker))

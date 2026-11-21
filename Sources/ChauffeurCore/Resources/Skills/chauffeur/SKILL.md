@@ -2,7 +2,7 @@
 name: chauffeur
 description: Coordinate with peer sessions through Chauffeur's MCP tools. Use when working in a Chauffeur session to discover peers, exchange task context, check an inbox, start a session for the user to drive, delegate authorized work, or report a delegated result.
 metadata:
-  version: "1.8.1"
+  version: "1.9.0"
 ---
 
 # Chauffeur coordination
@@ -59,7 +59,7 @@ for anyone. Either way, the result says how to wait:
   turn. You are woken when the message arrives, or when the session you wait for
   stops first. Then call `chauffeur_inbox`.
 - `armed: false`: ending your turn will not wake you. `reason` says why (for
-  example, a delegated worker, or a setting that is turned off). Keep one
+  example, a setting that is turned off). Keep one
   `chauffeur_inbox({"waitSeconds": 300})` call open instead.
 
 Before you end your turn, tell the user what you're waiting for. A wait ends
@@ -127,7 +127,10 @@ send an attributable result to the coordinator. Pass discovery’s `currentTurnI
 as `turnID`; `controllerID` identifies an adopted coordinator when it differs
 from the original parent. Include what changed, verification,
 relevant paths, and unresolved issues. Reporting leaves the interactive session
-available for follow-up.
+available for follow-up. When you must wait for a message before continuing,
+for example because your coordinator told you to hold, wait as described in
+"Waiting for a message", not with repeated inbox calls. Your coordinator sees
+you as waiting for that message, not finished.
 
 ## Worktrees
 

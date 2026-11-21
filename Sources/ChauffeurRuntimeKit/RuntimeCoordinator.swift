@@ -732,8 +732,6 @@ public actor RuntimeCoordinator {
         guard let session, session.coordinationEnabled, let provider = session.launch.preset.kind.provider else {
             return .unavailable("This session has no Chauffeur integration to wake it")
         }
-        // Its coordinator would read an idle worker as one that finished without reporting.
-        guard session.parentID == nil else { return .unavailable("Delegated workers aren't woken by messages; ending your turn looks finished to your coordinator") }
         switch provider.wakeStrategy {
         case .backgroundWaiter: return .waitCommand(CLIAdapter.waitCommand(ctlPath: ctlPath))
         case .plugin: return .plugin
@@ -2543,15 +2541,23 @@ public actor RuntimeCoordinator {
     /// Workers this session controls that are neither closed nor done reporting.
     func hasOpenWorkers(_ sessionID: UUID) async -> Bool {
         guard let delegations = try? await ledger.allDelegations() else { return false }
-        return delegations.contains { $0.controllingParentID == sessionID && Self.isOpenWorker($0, child: sessions[$0.childID]) }
+        for item in delegations where item.controllingParentID == sessionID {
+            let child = sessions[item.childID]
+            var awaiting = false
+            // One waiting for this coordinator (or anyone) needs it to act, not to wait.
+            if child?.state == .turnFinished { awaiting = (try? await ledger.isAwaitingOnlyOthers(sessionID: item.childID, besides: sessionID)) == true }
+            if Self.isOpenWorker(item, child: child, awaitingMessage: awaiting) { return true }
+        }
+        return false
     }
     /// A worker the OpenCode plugin waits for. One that finished its turn without
     /// reporting (e.g. after a follow-up) will not report by itself, and a waiter that
     /// starts after that change never sees it, so waiting for it would never end.
-    static func isOpenWorker(_ item: Delegation, child: Session?) -> Bool {
+    /// One that ended its turn to wait for a message is still working.
+    static func isOpenWorker(_ item: Delegation, child: Session?, awaitingMessage: Bool = false) -> Bool {
         guard item.closureOutcome == nil, [.reserved, .launching, .running].contains(item.state) else { return false }
         guard let child else { return true }
-        return child.state.isLive && child.closureOutcome == nil && child.state != .turnFinished
+        return child.state.isLive && child.closureOutcome == nil && (child.state != .turnFinished || awaitingMessage)
     }
     private var skillHome: String { baseEnvironment["HOME"] ?? root.path }
     private func managedSkillInstaller() throws -> SkillInstaller {
@@ -2614,6 +2620,10 @@ public actor RuntimeCoordinator {
         value["currentTurnID"] = .string(item.currentTurnID.uuidString)
         value["controllerID"] = .string(item.controllingParentID.uuidString)
         value["sessionState"] = sessions[item.childID].map { .string($0.state.rawValue) } ?? .null
+        // A worker that ended its turn to wait for a message isn't finished: who it waits for.
+        if sessions[item.childID]?.state == .turnFinished, let senders = try? await ledger.awaitedSenders(of: item.childID, viewer: item.controllingParentID), !senders.isEmpty {
+            value["awaitingMessageFrom"] = .array(senders.map(JSONValue.string))
+        }
         value["progress"] = try sessions[item.childID]?.progress.map { try .from($0) } ?? .null
         value["historyProtected"] = .bool(sessions[item.childID]?.historyProtected == true)
         value["followUpSupported"] = .bool(sessions[item.childID].map { TmuxHost.supportsFollowUp(kind: $0.launch.preset.kind, version: $0.launch.executableVersion) } ?? false)

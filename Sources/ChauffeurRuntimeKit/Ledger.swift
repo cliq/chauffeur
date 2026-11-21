@@ -103,7 +103,7 @@ public actor Ledger {
         let (stream, continuation) = AsyncStream<Bool>.makeStream()
         inboxWaiters[id] = (caller.sessionID, continuation)
         let controlled = try allDelegations().filter { $0.controllingParentID == caller.sessionID && $0.scope == caller.scope }
-        let baseline = Dictionary(controlled.compactMap { item in (try? peer(item.childID, caller: caller)).map { (item.id, $0.state) } }, uniquingKeysWith: { first, _ in first })
+        let baseline = Dictionary(controlled.compactMap { item in (try? peer(item.childID, caller: caller)).map { (item.id, workerSnapshot($0)) } }, uniquingKeysWith: { first, _ in first })
         let changedMilestones = MilestoneLog()
         let watchers = milestones ? controlled.compactMap { item -> ProgressWatcher? in
             guard let child = try? peer(item.childID, caller: caller), child.state.isLive, let path = child.progress?.jsonPath else { return nil }
@@ -143,9 +143,15 @@ public actor Ledger {
         var timeout = WorkReport(reason: .timeout); timeout.timeoutMinutes = timeoutSeconds / 60
         return timeout
     }
+    /// What a coordinator's wait compares: a worker that ends its turn to wait for a
+    /// message is news once, and its real finish afterwards is news again.
+    private struct WorkerSnapshot: Equatable { var state: SessionState; var awaitingMessage: Bool }
+    private func workerSnapshot(_ child: Session) -> WorkerSnapshot {
+        WorkerSnapshot(state: child.state, awaitingMessage: child.state == .turnFinished && (try? isAwaitingMessage(sessionID: child.id)) == true)
+    }
     /// Worker results that fit the budget are delivered and acknowledged here, since
     /// they are printed in full. Everything else stays queued for `chauffeur_inbox`.
-    private func collectWork(caller: Caller, delegations: [Delegation], baseline: [UUID: SessionState], unmentionedMailOnly: Bool) throws -> WorkReport {
+    private func collectWork(caller: Caller, delegations: [Delegation], baseline: [UUID: WorkerSnapshot], unmentionedMailOnly: Bool) throws -> WorkReport {
         var report = WorkReport(reason: .work)
         var counted: [UUID] = []
         var surfaced: [UUID] = []
@@ -178,9 +184,11 @@ public actor Ledger {
         }
         let reported = Set(report.results.map(\.delegationID))
         for item in delegations {
-            guard let child = try? peer(item.childID, caller: caller), let before = baseline[item.id], child.state != before,
-                  [.needsAttention, .exited, .failed, .interrupted].contains(child.state) || (child.state == .turnFinished && !reported.contains(item.id)) else { continue }
-            report.workers.append(WorkReport.Worker(delegationID: item.id, worker: child.title, state: child.state))
+            guard let child = try? peer(item.childID, caller: caller), let before = baseline[item.id] else { continue }
+            let now = workerSnapshot(child)
+            guard now != before, [.needsAttention, .exited, .failed, .interrupted].contains(child.state) || (child.state == .turnFinished && !reported.contains(item.id)) else { continue }
+            report.workers.append(WorkReport.Worker(delegationID: item.id, worker: child.title, state: child.state,
+                                                    awaitingMessageFrom: now.awaitingMessage ? try awaitedSenders(of: child.id, viewer: caller.sessionID) : nil))
         }
         return report
     }
@@ -589,6 +597,20 @@ public actor Ledger {
         try transaction { try armReplyWait(sessionID: caller.sessionID, peer: peerID.map { try peer($0, caller: caller) }, until: until) }
     }
     public func isAwaitingMessage(sessionID: UUID) throws -> Bool { try !replyWaits(sessionID).isEmpty }
+    /// Whether every wait of `sessionID` is for a specific session other than `viewer`:
+    /// a worker `viewer` can't answer, so `viewer` may wait for it.
+    public func isAwaitingOnlyOthers(sessionID: UUID, besides viewer: UUID) throws -> Bool {
+        let waits = try replyWaits(sessionID)
+        return !waits.isEmpty && waits.allSatisfy { $0.peerID != nil && $0.peerID != viewer }
+    }
+    /// Who `sessionID` waits for a message from, as `viewer` would name them: "you",
+    /// a quoted title, or "any session". Empty when it isn't waiting.
+    public func awaitedSenders(of sessionID: UUID, viewer: UUID) throws -> [String] {
+        try replyWaits(sessionID).map { wait in
+            guard let peer = wait.peerID else { return "any session" }
+            return peer == viewer ? "you" : "“\(wait.title)”"
+        }
+    }
     /// `after` is the last message the wait doesn't count; by default, the newest one.
     private func armReplyWait(sessionID: UUID, peer: Session?, until: Date, after: Int64? = nil) throws {
         let last = try after ?? rows("SELECT last FROM message_sequence WHERE id=1").first.flatMap { Int64($0[0]) } ?? 0
@@ -833,6 +855,8 @@ public actor Ledger {
             item.turnID = operation.id; item.result = nil; item.state = .running
             operation.turnID = item.turnID; operation.state = "deliveryUncertain"
             try updateDelegation(item)
+            // The correction replaces what the worker was holding for; it arms a new wait if it still needs one.
+            try execute("DELETE FROM reply_waits WHERE session_id=?", [item.childID.uuidString])
             try saveOperation(operation, retryKey: retryKey)
             return item
         }

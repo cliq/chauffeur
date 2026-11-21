@@ -2,7 +2,7 @@
 name: chauffeur-orchestrator
 description: Execute an implementation plan through sequential, visible Chauffeur worker sessions. Use when a coordinator should decompose saved work, launch role-guided workers in the current checkout, review results, request corrections or replacements, and maintain durable progress. Not for starting independent sessions the user will drive; the chauffeur skill launches those.
 metadata:
-  version: "1.3.0"
+  version: "1.4.0"
 ---
 
 # Chauffeur orchestrator
@@ -106,7 +106,10 @@ progress pings just to stay busy.
 After processing and recording messages from `chauffeur_inbox`, pass their IDs in
 `acknowledge` on the next call. Unacknowledged messages return again immediately.
 When a wait ends without a result, check `chauffeur_delegation_status` for the
-active worker: it may have finished a turn, needs attention, or stopped. Reconcile
+active worker: it may have finished a turn, needs attention, or stopped. A
+worker whose status has `awaitingMessageFrom` ended its turn to wait for a
+message and is not finished: if it waits for you, send that message with
+`chauffeur_send_message`; otherwise keep waiting. Reconcile
 a missing report, failed process, or uncertain operation. Update the user on meaningful changes, without narrating every wait.
 
 A worker's attributed report is the completion notification; terminal silence
