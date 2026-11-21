@@ -103,6 +103,15 @@ enum CheckoutRows {
             var row = row; row.note = notes.note(folderID: folder.id, path: canonical(row.path)); return row
         }
     }
+    /// Worktrees whose checkout is gone and that hold only finished history, which
+    /// "Delete Finished Worktrees" removes in one go. An inaccessible checkout may
+    /// still exist, and a suspended session resumes in its checkout when its
+    /// project is restored, so neither counts.
+    static func finished(_ rows: [CheckoutRow]) -> [CheckoutRow] {
+        rows.filter { row in
+            !row.isMain && row.availability == .missing && row.liveSessions.isEmpty && !row.sessions.contains { $0.suspendedAt != nil }
+        }
+    }
     /// Git entries whose directory is gone and nothing refers to; `git worktree prune` clears them.
     static func staleEntries(folder: ProjectFolder, inventory: RepositoryInventory?, rows: [CheckoutRow]) -> [GitWorktree] {
         (inventory?.entries ?? []).filter { entry in (entry.availability ?? .available) != .available && !rows.contains { $0.path == entry.path } }

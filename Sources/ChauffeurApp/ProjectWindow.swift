@@ -216,6 +216,12 @@ private struct ProjectWindowContent: View, Equatable {
     @State private var checkingDeletion = false
     /// Canonical paths of checkouts whose deletion is still running.
     @State private var deletingWorktrees = Set<String>()
+    /// The finished worktrees a repository's "Delete Finished Worktrees…" is confirming.
+    private struct FinishedDeletion: Identifiable {
+        let id = UUID()
+        let rows: [CheckoutRow]
+    }
+    @State private var deletingFinished: FinishedDeletion?
     private struct TabClosure {
         let session: Session
         let command: String?
@@ -303,6 +309,9 @@ private struct ProjectWindowContent: View, Equatable {
                 .sheet(item: $editingNote) { row in CheckoutNoteEditor(projectID: project.id, row: row) }
                 .sheet(item: $deletingCheckout) { row in
                     WorktreeDeletionSheet(row: row, preview: deletionPreview, confirm: { branch in deleteWorktree(row, branch: branch); deletingCheckout = nil }, cancel: { deletingCheckout = nil })
+                }
+                .sheet(item: $deletingFinished) { deletion in
+                    FinishedWorktreesDeletionSheet(rows: deletion.rows, confirm: { deleteFinishedWorktrees(deletion.rows); deletingFinished = nil }, cancel: { deletingFinished = nil })
                 }
                 .confirmationDialog("Delete \(deletingSession?.title ?? "finished session")?", isPresented: Binding(get: { deletingSession != nil }, set: { if !$0 { deletingSession = nil } }), titleVisibility: .visible) {
                     Button("Delete Finished Session", role: .destructive) { if let session = deletingSession { deleteSession(session) }; deletingSession = nil }
@@ -740,7 +749,12 @@ private struct ProjectWindowContent: View, Equatable {
                             .disabled(!canLaunch || folder.availability != .available || readiness.isPending)
                     }
                     Divider()
-                    if isRepository { Button("Manage Worktrees…") { showWorktrees(folderID: folder.id) }.disabled(readiness.isPending) }
+                    if isRepository {
+                        Button("Manage Worktrees…") { showWorktrees(folderID: folder.id) }.disabled(readiness.isPending)
+                        let finished = finishedWorktrees(in: rows)
+                        Button("Delete Finished Worktrees…") { deletingFinished = FinishedDeletion(rows: finished) }
+                            .disabled(!online || finished.isEmpty)
+                    }
                     Button("Repository Settings…") { settingsSheet = FolderSheet(id: folder.id) }
                     Button("Project Settings…") { editingProject = true }
                     Button("Reveal in Finder") { FilePanels.reveal(folder.selectedPath) }
@@ -1479,6 +1493,33 @@ private struct ProjectWindowContent: View, Equatable {
             if layout.selectedWorktreePath.map({ projectModel.canonical($0) == projectModel.canonical(row.path) }) == true {
                 layout.selectCheckout(folderID: row.folderID, path: nil, sessions: [])
             }
+        }
+    }
+    /// Finished worktrees of a repository, hidden ones included, that are not already being deleted.
+    private func finishedWorktrees(in rows: [CheckoutRow]) -> [CheckoutRow] {
+        CheckoutRows.finished(rows).filter { !isDeleting($0) }
+    }
+    private func deleteFinishedWorktrees(_ rows: [CheckoutRow]) {
+        guard let project else { return }
+        var claimed: [CheckoutRow] = []
+        for row in rows where deletingWorktrees.insert(projectModel.canonical(row.path)).inserted { claimed.append(row) }
+        guard !claimed.isEmpty else { return }
+        model.perform {
+            defer { for row in claimed { deletingWorktrees.remove(projectModel.canonical(row.path)) } }
+            var failure: Error?
+            do {
+                try await model.deleteFinishedWorktrees(claimed, projectID: project.id) { row in
+                    let path = projectModel.canonical(row.path)
+                    setHidden(row, false)
+                    layout.state.lastSelectedSessionByCheckout[path] = nil
+                    if layout.selectedWorktreePath.map({ projectModel.canonical($0) == path }) == true {
+                        layout.selectCheckout(folderID: row.folderID, path: nil, sessions: [])
+                    }
+                }
+            } catch { failure = error }
+            // Pick up the shortened inventory before the rows stop showing their progress.
+            try? await model.refresh()
+            if let failure { throw failure }
         }
     }
     private func cycle(_ offset: Int) {

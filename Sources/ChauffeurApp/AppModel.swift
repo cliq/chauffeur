@@ -640,6 +640,25 @@ struct AppSnapshot: Decodable, Sendable {
             catch { self.error = error.localizedDescription; try? await refresh() }
         }
     }
+    /// Deletes worktrees whose checkout is already gone, one at a time so the
+    /// service never removes two from one repository at once, keeping their
+    /// branches as the single-worktree sheet does. A worktree the service refuses
+    /// does not stop the rest; the refusals are thrown together at the end.
+    func deleteFinishedWorktrees(_ rows: [CheckoutRow], projectID: UUID, deleted: (CheckoutRow) -> Void = { _ in }) async throws {
+        var failures: [String] = []
+        for row in rows {
+            do {
+                _ = try await call("deleteWorktree", .object(["projectID": .string(projectID.uuidString), "folderID": .string(row.folderID.uuidString), "path": .string(row.path),
+                                                             "discardChanges": .bool(false), "keepBranch": .bool(true), "forceDeleteBranch": .bool(false)]), responseTimeout: 300)
+                deleted(row)
+            } catch {
+                failures.append("\(row.title): \(error.localizedDescription)")
+            }
+        }
+        guard failures.isEmpty else {
+            throw ChauffeurError("worktree_cleanup_failed", "Could not delete \(failures.count) of \(rows.count) worktrees. " + failures.joined(separator: "; "))
+        }
+    }
     /// Returns the worktree record ID for a checkout, registering the Git
     /// worktree first when Chauffeur has no record yet. The main checkout has none.
     func worktreeID(for row: CheckoutRow, project: Project) async throws -> UUID? {

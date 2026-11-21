@@ -21,6 +21,7 @@ struct WorktreesView: View {
     @State private var removing: CheckoutRow?
     @State private var deletionPreview = WorktreeDeletionPreview(hasChanges: false)
     @State private var creation: WorktreeCreationRequest?
+    @State private var deletingFinished = false
     init(project: Project, initialFolderID: UUID? = nil, worktreeCreated: @escaping (Worktree) -> Void = { _ in }) {
         self.project = project
         self.worktreeCreated = worktreeCreated
@@ -41,6 +42,7 @@ struct WorktreesView: View {
                                  notes: model.snapshot.store.checkoutNotes.map(\.value).filter { $0.projectID == project.id })
     }
     private var worktreeRows: [CheckoutRow] { rows.filter { !$0.isMain } }
+    private var finished: [CheckoutRow] { CheckoutRows.finished(rows) }
     private var stale: [GitWorktree] { folder.map { CheckoutRows.staleEntries(folder: $0, inventory: observation, rows: rows) } ?? [] }
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -52,7 +54,15 @@ struct WorktreesView: View {
                 }.disabled(busy).accessibilityIdentifier("worktrees.repository")
                 Button("Refresh Git Inventory") { refresh() }.disabled(folder == nil || busy).accessibilityIdentifier("worktrees.refresh")
             }
-            Text(inventoryPending ? "Loading Git inventory…" : "\(worktreeRows.count) worktrees" + (stale.isEmpty ? "" : " · \(stale.count) stale Git entries")).font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Text(inventoryPending ? "Loading Git inventory…" : "\(worktreeRows.count) worktrees" + (finished.isEmpty ? "" : " · \(finished.count) finished") + (stale.isEmpty ? "" : " · \(stale.count) stale Git entries")).font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                if !finished.isEmpty {
+                    Button("Delete Finished Worktrees…") { deletingFinished = true }.disabled(busy || !model.online)
+                        .help("Delete every worktree whose checkout is gone, with its finished session history")
+                        .accessibilityIdentifier("worktrees.deleteFinished")
+                }
+            }
             ScrollView {
               VStack(alignment: .leading, spacing: 0) {
                 ForEach(worktreeRows) { row in
@@ -129,6 +139,13 @@ struct WorktreesView: View {
                     run { _ = try await model.call("deleteWorktree", .object(["projectID": .string(project.id.uuidString), "folderID": .string(row.folderID.uuidString), "path": .string(row.path), "discardChanges": .bool(discardChanges), "keepBranch": .bool(branch.keep), "forceDeleteBranch": .bool(branch.force)]), responseTimeout: 300) }
                     removing = nil
                 }, cancel: { removing = nil })
+            }
+            .sheet(isPresented: $deletingFinished) {
+                FinishedWorktreesDeletionSheet(rows: finished, confirm: {
+                    let rows = finished
+                    deletingFinished = false
+                    run { try await model.deleteFinishedWorktrees(rows, projectID: project.id) }
+                }, cancel: { deletingFinished = false })
             }
     }
     private func prepareDeletion(_ row: CheckoutRow) {
