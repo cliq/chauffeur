@@ -86,6 +86,30 @@ struct WrappedLinkTests {
         #expect(WrappedLink.link(rows: ["https://example.com/a", "bc"], row: 1, column: 0, columns: 21) == "https://example.com/abc")
     }
 
+    @Test func aSlashEndingTheProseAboveDoesNotStartALink() {
+        // A URL keeps its scheme rather than becoming a path from the stray `/`.
+        let url = ["Divide a by b: a /", "https://e.test/foo", "  bar"]
+        #expect(WrappedLink.link(rows: url, row: 1, column: 8, columns: 18) == "https://e.test/foobar")
+        // Tapping the stray `/` finds no `//tmp/file` link.
+        let path = ["note ends with /", "  /tmp/file"]
+        #expect(WrappedLink.link(rows: path, row: 0, column: 15, columns: 16) == nil)
+    }
+
+    @Test func aSchemeInsideAPathStaysPartOfIt() {
+        let rows = ["/tmp/(mailto:abcdefgh", "  ijk.txt)"]
+        #expect(WrappedLink.link(rows: rows, row: 0, column: 2, columns: 21) == "/tmp/(mailto:abcdefghijk.txt)")
+    }
+
+    @Test func aRejectedDotBeforeAPathDoesNotHideIt() {
+        let rows = ["prose ends in end.", "   /tmp/abcdefghij", "  kl.md"]
+        #expect(WrappedLink.link(rows: rows, row: 1, column: 6, columns: 18) == "/tmp/abcdefghijkl.md")
+    }
+
+    @Test func cellsACursorMoveSkippedCountAsIndentation() {
+        let rows = ["/" + String(repeating: "a", count: 19), "\u{0}\u{0}tail.png"]
+        #expect(WrappedLink.link(rows: rows, row: 0, column: 4, columns: 20) == "/" + String(repeating: "a", count: 19) + "tail.png")
+    }
+
     @Test func leavesOneRowPathsAndRelativePathsToTheEngine() {
         #expect(WrappedLink.link(rows: ["  /tmp/a.png and more"], row: 0, column: 4, columns: 80) == nil)
         // `src` could be a word ending the row above, so a relative path is not rebuilt.

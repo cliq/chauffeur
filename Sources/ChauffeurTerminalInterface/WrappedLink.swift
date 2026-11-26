@@ -17,7 +17,10 @@ public enum WrappedLink {
     /// Columns are taken as character offsets, so a row with wide characters before the link
     /// may miss it; the caller then keeps the engine's own link.
     public static func link(rows: [String], row: Int, column: Int, columns: Int) -> String? {
-        let lines = rows.map { Array($0.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)) }
+        // Cells a cursor move skipped over read as NUL; they are blank like spaces.
+        let lines = rows.map {
+            Array($0.replacingOccurrences(of: "\u{0}", with: " ").replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression))
+        }
         guard lines.indices.contains(row), columns > 1, let clicked = run(in: lines[row], at: column) else { return nil }
         func isFull(_ index: Int) -> Bool { lines[index].count >= columns - 1 }
         func firstWord(_ index: Int) -> Range<Int>? {
@@ -45,22 +48,23 @@ public enum WrappedLink {
         let joined = parts.joined()
         let clickedEnd = parts[...clickedIndex].reduce(0) { $0 + $1.utf16.count }
         // The link starts at the first scheme or path before the end of the clicked row, so a full
-        // row of prose above it doesn't become part of it. A link starts a word or a row.
+        // row of prose above it doesn't become part of it. A link starts a word or a row. The
+        // joined text is all ASCII, so character and UTF-16 offsets agree.
+        let characters = Array(joined)
         var boundaries = Set<Int>(), offsetSoFar = 0
         for part in parts { boundaries.insert(offsetSoFar); offsetSoFar += part.utf16.count }
-        let text = joined as NSString
         func startsWord(_ location: Int, after allowed: (Character) -> Bool) -> Bool {
-            guard location > 0, !boundaries.contains(location) else { return true }
-            return allowed(Character(text.substring(with: NSRange(location: location - 1, length: 1))))
+            location == 0 || boundaries.contains(location) || allowed(characters[location - 1])
         }
+        let text = joined as NSString
         let schemeStart = scheme.matches(in: joined, range: NSRange(location: 0, length: text.length)).first { match in
             match.range.location < clickedEnd && startsWord(match.range.location) { !($0.isLetter || $0.isNumber) }
         }?.range.location
-        let pathStart = path.matches(in: joined, range: NSRange(location: 0, length: min(clickedEnd, text.length))).first { match in
-            startsWord(match.range.location) { "([{<'\"=".contains($0) }
-        }?.range.location
-        guard let startOffset = [schemeStart, pathStart].compactMap({ $0 }).min(),
-              let start = Range(NSRange(location: startOffset, length: 0), in: joined)?.lowerBound else { return nil }
+        let pathStart = (0..<min(clickedEnd, characters.count)).first { location in
+            isPathStart(characters, at: location, boundaries: boundaries) && startsWord(location) { "([{<'\"=".contains($0) }
+        }
+        guard let startOffset = [schemeStart, pathStart].compactMap({ $0 }).min() else { return nil }
+        let start = joined.index(joined.startIndex, offsetBy: startOffset)
         let url = trimmed(String(joined[start...]))
         // A link that fits on one row is the engine's to find.
         var offset = 0
@@ -76,8 +80,19 @@ public enum WrappedLink {
         pattern: "(?:https?|ftp|sftp|ssh|git|file|gemini|gopher|ipfs|ipns)://|mailto:|magnet:\\?", options: [.caseInsensitive]
     )
 
-    /// `/x`, `~/x`, `./x` or `../x`, but not the `//` of a URL.
-    private static let path = try! NSRegularExpression(pattern: "(?:~|\\.\\.?)?/(?!/)")
+    /// Whether `/x`, `~/x`, `./x` or `../x` starts at `location`, looking past the clicked row so
+    /// that the `//` of a URL never counts. A `/` that ends a row is taken as prose (`a /` above a
+    /// URL or path), not the start of a path that wrapped straight after it.
+    private static func isPathStart(_ characters: [Character], at location: Int, boundaries: Set<Int>) -> Bool {
+        var slash = location
+        if characters[location] == "~" {
+            slash += 1
+        } else if characters[location] == "." {
+            slash += location + 1 < characters.count && characters[location + 1] == "." ? 2 : 1
+        }
+        guard slash + 1 < characters.count, characters[slash] == "/", !boundaries.contains(slash + 1) else { return false }
+        return characters[slash + 1] != "/"
+    }
 
     /// Whether the first word of a row carries on a URL that filled the row above. A plain word
     /// followed by more text is prose after a URL that happened to end at the edge.

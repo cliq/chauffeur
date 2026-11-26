@@ -72,21 +72,25 @@ final class TerminalLinkMenu: NSObject, UIGestureRecognizerDelegate, @preconcurr
         let cell = view.touchCellSize
         guard terminal.cols > 0, cell.width > 0, cell.height > 0, point.x >= 0, point.y >= 0 else { return nil }
         let position = Position(col: min(terminal.cols - 1, Int(point.x / cell.width)), row: Int(point.y / cell.height))
+        // An OSC 8 target is the program's own link and wins.
+        if let explicit = terminal.link(at: .buffer(position), mode: .explicitOnly) { return explicit }
         let found = terminal.link(at: .buffer(position), mode: .explicitAndImplicit)
-        // SwiftTerm's link is part of the rebuilt one when it matched the text; an OSC 8 target
-        // that isn't is the program's own and wins.
-        guard let wrapped = wrappedLink(terminal, at: position), found.map(wrapped.contains) ?? true else { return found }
+        // SwiftTerm joins some wraps itself and keeps punctuation the rebuilt link trims; its
+        // link wins when it already covers the rebuilt one.
+        guard let wrapped = wrappedLink(terminal, at: position), !(found.map { $0.contains(wrapped) } ?? false) else { return found }
         return wrapped
     }
 
     /// A URL or path the program wrapped onto further rows itself, which SwiftTerm cuts at the
-    /// row's edge. Only visible rows are read; the scroll view keeps `yDisp` at the top one.
+    /// row's edge. Rows are read by buffer index, so a link whose first row has scrolled out of
+    /// view is still found.
     private func wrappedLink(_ terminal: Terminal, at position: Position) -> String? {
-        let row = position.row - terminal.buffer.yDisp
-        guard (0..<terminal.rows).contains(row) else { return nil }
-        let first = max(0, row - WrappedLink.maximumRows), last = min(terminal.rows - 1, row + WrappedLink.maximumRows)
-        let text = (first...last).map { terminal.getLine(row: $0)?.translateToString(trimRight: true) ?? "" }
-        return WrappedLink.link(rows: text, row: row - first, column: position.col, columns: terminal.cols)
+        // Buffer rows count from the oldest kept line; trimmed scrollback shifts them.
+        let trimmed = terminal.buffer.totalLinesTrimmed
+        guard terminal.getScrollInvariantLine(row: position.row + trimmed) != nil else { return nil }
+        let first = max(0, position.row - WrappedLink.maximumRows), last = position.row + WrappedLink.maximumRows
+        let text = (first...last).map { terminal.getScrollInvariantLine(row: $0 + trimmed)?.translateToString(trimRight: true) ?? "" }
+        return WrappedLink.link(rows: text, row: position.row - first, column: position.col, columns: terminal.cols)
     }
 }
 #endif
