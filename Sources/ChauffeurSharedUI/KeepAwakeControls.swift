@@ -19,7 +19,8 @@ struct KeepAwakeControls: View {
     @State private var waitingMinutes = 30
     @State private var keepScreenAwake = false
     @State private var customHours = 1.0
-    @State private var settingsDirty = false
+    /// Only the waiting limit is drafted; the toggles save as soon as they change.
+    @State private var minutesDirty = false
 
     private var controlsAvailable: Bool { availability == .available && status != nil }
     private var validWaitingMinutes: Bool { (1...1_440).contains(waitingMinutes) }
@@ -31,14 +32,14 @@ struct KeepAwakeControls: View {
 
             Toggle("Keep awake while agents work", isOn: Binding(
                 get: { automatic },
-                set: { automatic = $0; settingsDirty = true }
+                set: { automatic = $0; saveToggles() }
             ))
             .disabled(!controlsAvailable || pending)
             .accessibilityIdentifier("keep-awake.automatic")
 
             Toggle("Keep screen awake", isOn: Binding(
                 get: { keepScreenAwake },
-                set: { keepScreenAwake = $0; settingsDirty = true }
+                set: { keepScreenAwake = $0; saveToggles() }
             ))
             .disabled(!controlsAvailable || pending)
             .accessibilityIdentifier("keep-awake.screen")
@@ -48,14 +49,14 @@ struct KeepAwakeControls: View {
                 HStack {
                     TextField("Minutes", value: Binding(
                         get: { waitingMinutes },
-                        set: { waitingMinutes = $0; settingsDirty = true }
+                        set: { waitingMinutes = $0; minutesDirty = true }
                     ), format: .number)
                     .frame(width: 64)
                     .multilineTextAlignment(.trailing)
                     Text("minutes").foregroundStyle(.secondary)
                     Stepper("Waiting limit", value: Binding(
                         get: { min(max(waitingMinutes, 1), 1_440) },
-                        set: { waitingMinutes = $0; settingsDirty = true }
+                        set: { waitingMinutes = $0; minutesDirty = true }
                     ), in: 1...1_440)
                     .labelsHidden()
                 }
@@ -63,18 +64,19 @@ struct KeepAwakeControls: View {
             .disabled(!controlsAvailable || pending)
             .accessibilityIdentifier("keep-awake.waiting-minutes")
 
-            Button(pending ? "Saving…" : "Save Settings") {
-                let submitted = KeepAwakeSettings(automatic: automatic, waitingMinutes: waitingMinutes,
-                                                  keepScreenAwake: keepScreenAwake)
+            Button(pending ? "Saving…" : "Save Waiting Limit") {
+                guard let saved = status?.settings else { return }
+                var submitted = saved
+                submitted.waitingMinutes = waitingMinutes
                 Task {
-                    if await setSettings(submitted) { settingsDirty = false }
+                    if await setSettings(submitted) { minutesDirty = false }
                 }
             }
-            .disabled(!controlsAvailable || pending || !settingsDirty || !validWaitingMinutes)
+            .disabled(!controlsAvailable || pending || !minutesDirty || !validWaitingMinutes)
 
             statusView
 
-            Text("\(keepScreenAwake ? "The display stays on while the Mac is kept awake." : "The display may still sleep.") Automatic protection counts active agents and stops counting agents that have waited longer than this limit.")
+            Text("\(status?.settings.keepScreenAwake == true ? "The display stays on while the Mac is kept awake." : "The display may still sleep.") Automatic protection counts active agents and stops counting agents that have waited longer than this limit.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
@@ -182,10 +184,21 @@ struct KeepAwakeControls: View {
         Task { _ = await setTimer(until) }
     }
 
+    /// Saves the toggles with the saved waiting limit, leaving an unsaved limit as a draft.
+    private func saveToggles() {
+        guard var submitted = status?.settings else { return }
+        submitted.automatic = automatic
+        submitted.keepScreenAwake = keepScreenAwake
+        Task {
+            // A refused save leaves the status unchanged, so show the saved values again.
+            if !(await setSettings(submitted)) { synchronizeDraftIfPossible() }
+        }
+    }
+
     private func synchronizeDraftIfPossible() {
-        guard !pending, !settingsDirty, let settings = status?.settings else { return }
+        guard !pending, let settings = status?.settings else { return }
         automatic = settings.automatic
-        waitingMinutes = settings.waitingMinutes
         keepScreenAwake = settings.keepScreenAwake
+        if !minutesDirty { waitingMinutes = settings.waitingMinutes }
     }
 }
