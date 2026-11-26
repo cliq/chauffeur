@@ -1,6 +1,7 @@
 #if os(macOS)
 import AppKit
 import GhosttyKit
+import ChauffeurTerminalInterface
 
 // Mouse, scrolling, the Edit menu, file drops and accessibility.
 extension GhosttySurfaceView {
@@ -63,7 +64,7 @@ extension GhosttySurfaceView {
         return wrapped
     }
 
-    /// A URL the program wrapped onto further rows itself, which Ghostty cuts at the row's edge.
+    /// A URL or path the program wrapped onto further rows itself, which Ghostty cuts at the row's edge.
     func wrappedLink(at point: NSPoint) -> String? {
         guard let surface, bounds.width > 0, bounds.height > 0 else { return nil }
         let size = ghostty_surface_size(surface)
@@ -78,7 +79,7 @@ extension GhosttySurfaceView {
         guard (0..<columns).contains(column), (0..<rows).contains(row) else { return nil }
         let first = max(0, row - WrappedLink.maximumRows), last = min(rows - 1, row + WrappedLink.maximumRows)
         let text = (first...last).map { viewportRowText($0, columns: columns) ?? "" }
-        return WrappedLink.url(rows: text, row: row - first, column: column, columns: columns)
+        return WrappedLink.link(rows: text, row: row - first, column: column, columns: columns)
     }
 
     private func viewportRowText(_ row: Int, columns: Int) -> String? {

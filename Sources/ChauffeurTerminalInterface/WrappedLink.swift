@@ -1,20 +1,22 @@
 import Foundation
 
-/// Rebuilds a URL that a program wrapped across rows itself.
+/// Rebuilds a URL or file path that a program wrapped across rows itself.
 ///
-/// Ghostty only joins rows the terminal soft-wrapped. Behind tmux, and in agents that break long
-/// words onto an indented next row, a URL arrives as separate rows and Ghostty's link stops at the
-/// row's edge. A row that is full to the edge and ends in URL characters continues on the next
-/// row's first word, which may be indented.
-enum WrappedLink {
+/// Terminal engines only join rows the terminal soft-wrapped. Behind tmux, and in agents that break
+/// long words onto an indented next row, a link arrives as separate rows and the engine's link
+/// stops at the row's edge. A row that is full to the edge and ends in link characters continues
+/// on the next row's first word, which may be indented.
+public enum WrappedLink {
     /// Rows to look at on each side of the clicked one.
-    static let maximumRows = 20
+    public static let maximumRows = 20
 
-    /// The URL under `column` of `rows[row]` when it spans more than one row, else nil.
+    /// The URL or path under `column` of `rows[row]` when it spans more than one row, else nil.
+    /// A path starts with `/`, `~/`, `./` or `../`; a relative path such as `src/a.swift` can't be
+    /// told apart from a word that ends the row above, so it is left to the engine.
     ///
-    /// Columns are taken as character offsets, so a row with wide characters before the URL
-    /// may miss it; the caller then keeps Ghostty's own link.
-    static func url(rows: [String], row: Int, column: Int, columns: Int) -> String? {
+    /// Columns are taken as character offsets, so a row with wide characters before the link
+    /// may miss it; the caller then keeps the engine's own link.
+    public static func link(rows: [String], row: Int, column: Int, columns: Int) -> String? {
         let lines = rows.map { Array($0.replacingOccurrences(of: "\\s+$", with: "", options: .regularExpression)) }
         guard lines.indices.contains(row), columns > 1, let clicked = run(in: lines[row], at: column) else { return nil }
         func isFull(_ index: Int) -> Bool { lines[index].count >= columns - 1 }
@@ -42,22 +44,25 @@ enum WrappedLink {
         let parts = segments.map { String(lines[$0.row][$0.range]) }
         let joined = parts.joined()
         let clickedEnd = parts[...clickedIndex].reduce(0) { $0 + $1.utf16.count }
-        // The URL starts at the first scheme before the end of the clicked row, so a full row of
-        // prose above a URL doesn't become part of it. A scheme starts a word or a row.
+        // The link starts at the first scheme or path before the end of the clicked row, so a full
+        // row of prose above it doesn't become part of it. A link starts a word or a row.
         var boundaries = Set<Int>(), offsetSoFar = 0
         for part in parts { boundaries.insert(offsetSoFar); offsetSoFar += part.utf16.count }
         let text = joined as NSString
-        guard let match = scheme.matches(in: joined, range: NSRange(location: 0, length: text.length)).first(where: { match in
-                  let location = match.range.location
-                  guard location < clickedEnd else { return false }
-                  guard location > 0, !boundaries.contains(location) else { return true }
-                  let previous = Character(text.substring(with: NSRange(location: location - 1, length: 1)))
-                  return !(previous.isLetter || previous.isNumber)
-              }),
-              let start = Range(match.range, in: joined)?.lowerBound else { return nil }
+        func startsWord(_ location: Int, after allowed: (Character) -> Bool) -> Bool {
+            guard location > 0, !boundaries.contains(location) else { return true }
+            return allowed(Character(text.substring(with: NSRange(location: location - 1, length: 1))))
+        }
+        let schemeStart = scheme.matches(in: joined, range: NSRange(location: 0, length: text.length)).first { match in
+            match.range.location < clickedEnd && startsWord(match.range.location) { !($0.isLetter || $0.isNumber) }
+        }?.range.location
+        let pathStart = path.matches(in: joined, range: NSRange(location: 0, length: min(clickedEnd, text.length))).first { match in
+            startsWord(match.range.location) { "([{<'\"=".contains($0) }
+        }?.range.location
+        guard let startOffset = [schemeStart, pathStart].compactMap({ $0 }).min(),
+              let start = Range(NSRange(location: startOffset, length: 0), in: joined)?.lowerBound else { return nil }
         let url = trimmed(String(joined[start...]))
-        // A URL that fits on one row is Ghostty's to find.
-        let startOffset = match.range.location
+        // A link that fits on one row is the engine's to find.
         var offset = 0
         let spanned = parts.filter { part in
             defer { offset += part.utf16.count }
@@ -70,6 +75,9 @@ enum WrappedLink {
     private static let scheme = try! NSRegularExpression(
         pattern: "(?:https?|ftp|sftp|ssh|git|file|gemini|gopher|ipfs|ipns)://|mailto:|magnet:\\?", options: [.caseInsensitive]
     )
+
+    /// `/x`, `~/x`, `./x` or `../x`, but not the `//` of a URL.
+    private static let path = try! NSRegularExpression(pattern: "(?:~|\\.\\.?)?/(?!/)")
 
     /// Whether the first word of a row carries on a URL that filled the row above. A plain word
     /// followed by more text is prose after a URL that happened to end at the edge.

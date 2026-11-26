@@ -72,7 +72,21 @@ final class TerminalLinkMenu: NSObject, UIGestureRecognizerDelegate, @preconcurr
         let cell = view.touchCellSize
         guard terminal.cols > 0, cell.width > 0, cell.height > 0, point.x >= 0, point.y >= 0 else { return nil }
         let position = Position(col: min(terminal.cols - 1, Int(point.x / cell.width)), row: Int(point.y / cell.height))
-        return terminal.link(at: .buffer(position), mode: .explicitAndImplicit)
+        let found = terminal.link(at: .buffer(position), mode: .explicitAndImplicit)
+        // SwiftTerm's link is part of the rebuilt one when it matched the text; an OSC 8 target
+        // that isn't is the program's own and wins.
+        guard let wrapped = wrappedLink(terminal, at: position), found.map(wrapped.contains) ?? true else { return found }
+        return wrapped
+    }
+
+    /// A URL or path the program wrapped onto further rows itself, which SwiftTerm cuts at the
+    /// row's edge. Only visible rows are read; the scroll view keeps `yDisp` at the top one.
+    private func wrappedLink(_ terminal: Terminal, at position: Position) -> String? {
+        let row = position.row - terminal.buffer.yDisp
+        guard (0..<terminal.rows).contains(row) else { return nil }
+        let first = max(0, row - WrappedLink.maximumRows), last = min(terminal.rows - 1, row + WrappedLink.maximumRows)
+        let text = (first...last).map { terminal.getLine(row: $0)?.translateToString(trimRight: true) ?? "" }
+        return WrappedLink.link(rows: text, row: row - first, column: position.col, columns: terminal.cols)
     }
 }
 #endif
