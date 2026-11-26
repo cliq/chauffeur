@@ -100,6 +100,17 @@ struct WrappedLinkTests {
         #expect(WrappedLink.link(rows: rows, row: 0, column: 2, columns: 21) == "/tmp/(mailto:abcdefghijk.txt)")
     }
 
+    @Test func aHomePathCanWrapStraightAfterItsPrefix() {
+        let rows = ["read this file:  ~/", "   'notes/report.txt"]
+        #expect(WrappedLink.link(rows: rows, row: 0, column: 17, columns: 19) == "~/'notes/report.txt")
+    }
+
+    @Test func aRowStartingWithAURLIsNeverAContinuation() {
+        let rows = ["/" + String(repeating: "a", count: 19), "https://e.test/foo"]
+        #expect(WrappedLink.link(rows: rows, row: 1, column: 8, columns: 20) == nil)
+        #expect(WrappedLink.link(rows: rows, row: 0, column: 4, columns: 20) == nil)
+    }
+
     @Test func aRejectedDotBeforeAPathDoesNotHideIt() {
         let rows = ["prose ends in end.", "   /tmp/abcdefghij", "  kl.md"]
         #expect(WrappedLink.link(rows: rows, row: 1, column: 6, columns: 18) == "/tmp/abcdefghijkl.md")

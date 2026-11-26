@@ -81,8 +81,9 @@ public enum WrappedLink {
     )
 
     /// Whether `/x`, `~/x`, `./x` or `../x` starts at `location`, looking past the clicked row so
-    /// that the `//` of a URL never counts. A `/` that ends a row is taken as prose (`a /` above a
-    /// URL or path), not the start of a path that wrapped straight after it.
+    /// that the `//` of a URL never counts. A bare `/` that ends a row is taken as prose (`a /`
+    /// above a URL or path), not the start of a path that wrapped straight after it; `~/`, `./`
+    /// and `../` are paths even there.
     private static func isPathStart(_ characters: [Character], at location: Int, boundaries: Set<Int>) -> Bool {
         var slash = location
         if characters[location] == "~" {
@@ -90,14 +91,18 @@ public enum WrappedLink {
         } else if characters[location] == "." {
             slash += location + 1 < characters.count && characters[location + 1] == "." ? 2 : 1
         }
-        guard slash + 1 < characters.count, characters[slash] == "/", !boundaries.contains(slash + 1) else { return false }
+        guard slash + 1 < characters.count, characters[slash] == "/",
+              slash > location || !boundaries.contains(slash + 1) else { return false }
         return characters[slash + 1] != "/"
     }
 
     /// Whether the first word of a row carries on a URL that filled the row above. A plain word
     /// followed by more text is prose after a URL that happened to end at the edge.
     private static func continues(_ line: [Character], _ word: Range<Int>, full: Bool) -> Bool {
-        full || word.upperBound == line.count || line[word].contains { !($0.isLetter || $0.isNumber) }
+        // A row that starts with a whole scheme starts a new URL.
+        let text = String(line[word])
+        guard scheme.firstMatch(in: text, range: NSRange(location: 0, length: text.utf16.count))?.range.location != 0 else { return false }
+        return full || word.upperBound == line.count || line[word].contains { !($0.isLetter || $0.isNumber) }
     }
 
     /// The run of URL characters in `line` that contains `index`.
