@@ -6,14 +6,14 @@ import ChauffeurRemoteProtocol
 import ChauffeurRemoteClient
 import ChauffeurTerminalInterface
 
-/// Sends a photo, a copied image or a file to the Mac and pastes the path the Mac saved it at into the terminal,
-/// so a screenshot can be handed to an agent.
+/// Sends photos, a copied image or files to the Mac and pastes the paths the Mac saved them at into the terminal,
+/// so screenshots can be handed to an agent.
 struct FileUploadButton: View {
     var model: MobileAppModel
     let adapter: any TerminalEngineAdapter
     @State private var choosingPhoto = false
     @State private var choosingFile = false
-    @State private var photo: PhotosPickerItem?
+    @State private var photos: [PhotosPickerItem] = []
     @State private var progress: Double?
     @State private var failure: String?
 
@@ -21,7 +21,7 @@ struct FileUploadButton: View {
         Menu {
             Button("Photo Library", systemImage: "photo.on.rectangle") { choosingPhoto = true }
                 .accessibilityIdentifier("upload-photo")
-            Button("Paste Image", systemImage: "doc.on.clipboard") { Task { await send { try Self.pastedImage() } } }
+            Button("Paste Image", systemImage: "doc.on.clipboard") { Task { await send([{ try Self.pastedImage() }]) } }
                 .accessibilityIdentifier("upload-paste")
             Button("Files", systemImage: "folder") { choosingFile = true }
                 .accessibilityIdentifier("upload-file")
@@ -45,17 +45,23 @@ struct FileUploadButton: View {
         .disabled(progress != nil)
         .accessibilityLabel(progress == nil ? "Send photo or file" : "Sending file")
         .accessibilityIdentifier("key-upload")
-        .photosPicker(isPresented: $choosingPhoto, selection: $photo, matching: .images)
-        .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.item]) { result in
+        .photosPicker(isPresented: $choosingPhoto, selection: $photos, maxSelectionCount: Self.maxItems,
+                      selectionBehavior: .ordered, matching: .images)
+        .fileImporter(isPresented: $choosingFile, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
             switch result {
-            case .success(let url): Task { await send { try Self.file(at: url) } }
+            case .success(let urls):
+                guard urls.count <= Self.maxItems else {
+                    failure = "Choose at most \(Self.maxItems) files at a time."
+                    return
+                }
+                Task { await send(urls.map { url in { try Self.file(at: url) } }) }
             case .failure(let error): failure = error.localizedDescription
             }
         }
-        .onChange(of: photo) { _, item in
-            guard let item else { return }
-            photo = nil
-            Task { await send { try await Self.photo(item) } }
+        .onChange(of: photos) { _, items in
+            guard !items.isEmpty else { return }
+            photos = []
+            Task { await send(items.map { item in { try await Self.photo(item) } }) }
         }
         .alert("Could not send the file", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("OK", role: .cancel) {}
@@ -64,19 +70,38 @@ struct FileUploadButton: View {
         }
     }
 
-    private func send(_ load: () async throws -> (data: Data, filename: String)) async {
+    private static let maxItems = 20
+
+    /// Uploads one item at a time so the progress ring fills once across the whole selection. Items that
+    /// fail are skipped; the paths of the rest are still pasted, in the order they were chosen.
+    private func send(_ loads: [() async throws -> (data: Data, filename: String)]) async {
+        guard !loads.isEmpty else { return }
         progress = 0
         defer { progress = nil }
-        do {
-            let file = try await load()
-            let path = try await model.uploadFile(file.data, filename: file.filename) { progress = $0 }
-            // A trailing space lets the next word follow the path directly.
-            adapter.paste(path + " ")
+        var paths: [String] = []
+        var errors: [String] = []
+        for (index, load) in loads.enumerated() {
+            do {
+                let file = try await load()
+                let path = try await model.uploadFile(file.data, filename: file.filename) {
+                    progress = (Double(index) + $0) / Double(loads.count)
+                }
+                paths.append(path)
+            } catch let error as RemoteClientError {
+                errors.append(error.userMessage)
+                // Every later upload would fail the same way.
+                if case .disconnected = error { break }
+            } catch {
+                errors.append(error.localizedDescription)
+            }
+        }
+        if !paths.isEmpty {
+            // A trailing space lets the next word follow the last path directly.
+            adapter.paste(paths.joined(separator: " ") + " ")
             adapter.focus()
-        } catch let error as RemoteClientError {
-            failure = error.userMessage
-        } catch {
-            failure = error.localizedDescription
+        }
+        if let first = errors.first {
+            failure = loads.count == 1 ? first : "\(errors.count) of \(loads.count) items could not be sent. \(first)"
         }
     }
 
