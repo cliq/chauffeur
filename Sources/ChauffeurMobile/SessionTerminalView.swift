@@ -17,6 +17,7 @@ struct SessionTerminalView: View {
     @State private var keyboardOverlap: CGFloat = 0
     @State private var confirmingRestart: SessionSummary?
     @State private var resumeFailure: String?
+    @State private var renaming: SessionSummary?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -85,6 +86,10 @@ struct SessionTerminalView: View {
                             }
                             .accessibilityIdentifier("terminal-documents")
                         }
+                        if model.sessionRenameIsSupported, let session = model.session(sessionID) {
+                            Button("Rename…", systemImage: "pencil") { renaming = session }
+                                .accessibilityIdentifier("terminal-rename")
+                        }
                         if let session = resumable(sessionID) {
                             // A terminal that ended while the agent runs again needs Attach, not another restart.
                             if session.state.isLive && !terminalEnded(sessionID) {
@@ -120,6 +125,7 @@ struct SessionTerminalView: View {
         } message: { _ in
             Text("The agent quits and resumes the same conversation, picking up updated tools and settings. A turn in progress is interrupted.")
         }
+        .renameSessionAlert(model: model, session: $renaming)
         .alert("Couldn't resume", isPresented: Binding(get: { resumeFailure != nil }, set: { if !$0 { resumeFailure = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {

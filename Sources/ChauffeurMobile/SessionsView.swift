@@ -12,6 +12,7 @@ struct SessionsView: View {
     @AppStorage("sessions.collapsedProjects") private var collapsedProjects = ""
     @AppStorage("sessions.collapsedGroups") private var collapsedGroups = ""
     @State private var suspending: ProjectSummary?
+    @State private var renaming: SessionSummary?
 
     private var visibleSessions: [SessionSummary] {
         showsTerminalSessions ? model.liveSessions : model.liveSessions.filter { $0.kind != .shell }
@@ -84,7 +85,7 @@ struct SessionsView: View {
                         ProjectSections(model: model, inventory: inventory, project: project, liveSessions: sessions,
                                        isExpanded: CollapsedIDs(storage: $collapsedProjects).isExpanded(project.id),
                                        collapsedGroups: CollapsedIDs(storage: $collapsedGroups),
-                                       onSuspend: { suspending = project })
+                                       onSuspend: { suspending = project }, onRename: { renaming = $0 })
                     }
                 }
                 if !suspended.isEmpty {
@@ -132,6 +133,7 @@ struct SessionsView: View {
         .refreshable {
             await model.refreshInventory()
         }
+        .renameSessionAlert(model: model, session: $renaming)
         .sheet(item: $suspending) { project in
             SuspendProjectSheet(model: model, project: project)
         }
@@ -210,6 +212,7 @@ private struct ProjectSections: View {
     @Binding var isExpanded: Bool
     let collapsedGroups: CollapsedIDs
     var onSuspend: () -> Void
+    var onRename: (SessionSummary) -> Void
 
     private var sessions: [SessionSummary] {
         liveSessions.filter { $0.projectID == project.id }
@@ -278,7 +281,7 @@ private struct ProjectSections: View {
                                 SessionRow(session: entry.session, location: entry.location) {
                                     model.openSession(entry.session.id)
                                 }
-                                .contextMenu { SessionLaunchMenu(model: model, session: entry.session) }
+                                .contextMenu { SessionLaunchMenu(model: model, session: entry.session, rename: onRename) }
                                 .disabled(!model.isConnected)
                             }
                         } header: {
@@ -326,10 +329,14 @@ private struct SuspendedProjectRow: View {
 private struct SessionLaunchMenu: View {
     var model: MobileAppModel
     let session: SessionSummary
+    var rename: (SessionSummary) -> Void
 
     var body: some View {
         Button("New session here", systemImage: "plus.rectangle") {
             model.path.append(.launch(model.location(of: session)))
+        }
+        if model.sessionRenameIsSupported {
+            Button("Rename…", systemImage: "pencil") { rename(session) }
         }
         if model.inventory?.folder(session.folderID)?.isRepository == true, let branch = session.branch {
             Button("New worktree from \(branch)", systemImage: "arrow.triangle.branch") {

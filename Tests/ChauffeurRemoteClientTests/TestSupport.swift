@@ -226,7 +226,7 @@ final class FakeHost: @unchecked Sendable {
             return RemoteResponse(id: request.id, result: .document(content))
         case .readDocumentChunk(let read):
             return RemoteResponse(id: request.id, result: .documentChunk(imageChunk(read, version: "v1")))
-        case .terminalResize, .detachTerminal, .stopSession, .resumeSession, .suspendProject, .answerWorktreeRemoval:
+        case .terminalResize, .detachTerminal, .stopSession, .resumeSession, .renameSession, .suspendProject, .answerWorktreeRemoval:
             return RemoteResponse(id: request.id, result: .ack)
         case .getSuspendPlan(let plan):
             let agent = RemoteSuspendPlan.Agent(sessionID: UUID(), title: "Agent", kind: .claude, conversationRecorded: true, activity: .working)

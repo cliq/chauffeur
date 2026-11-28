@@ -236,6 +236,11 @@ final class MobileAppModel {
         return session?.isSessionResumeSupported ?? false
     }
 
+    var sessionRenameIsSupported: Bool {
+        guard isConnected else { return false }
+        return session?.isSessionRenameSupported ?? false
+    }
+
     var groupCreationIsSupported: Bool {
         session?.isGroupCreationSupported ?? false
     }
@@ -608,6 +613,11 @@ final class MobileAppModel {
             throw error
         }
         await reattachIfResumed(sessionID)
+    }
+
+    func renameSession(_ sessionID: UUID, title: String) async throws {
+        guard let session else { throw RemoteClientError.disconnected }
+        try await session.renameSession(sessionID, title: title)
     }
 
     /// Replaces a tab's ended terminal once its session runs again, resumed here or on the Mac:

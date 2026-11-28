@@ -45,6 +45,7 @@ struct EnvelopeTests {
             .createGroup(CreateGroupRequest(projectID: UUID(), name: "Review")),
             .stopSession(StopSessionRequest(sessionID: UUID(), force: true)),
             .resumeSession(ResumeSessionRequest(sessionID: UUID(), restart: true)),
+            .renameSession(RenameSessionRequest(sessionID: UUID(), title: "Review fixes")),
             .getSuspendPlan(SuspendPlanRequest(projectID: UUID())),
             .suspendProject(SuspendProjectRequest(projectID: UUID(), interruptBusy: true)),
             .restoreProject(RestoreProjectRequest(projectID: UUID(), sessionIDs: [UUID()], shownSessionIDs: [UUID(), UUID()])),
@@ -123,7 +124,7 @@ struct EnvelopeTests {
             "hello", "pair", "listInventory", "listWorktreeBranches", "previewWorktreeDestination", "launch",
             "getOperationStatus", "attachTerminal", "terminalResize", "detachTerminal", "getKeepAwake",
             "setKeepAwakeSettings", "setKeepAwakeTimer", "resolveTicket", "createGroup", "stopSession",
-            "resumeSession", "getSuspendPlan", "suspendProject", "restoreProject", "answerWorktreeRemoval"
+            "resumeSession", "renameSession", "getSuspendPlan", "suspendProject", "restoreProject", "answerWorktreeRemoval"
         ]
     ))
     func remoteOperationKindStrings(operation: RemoteOperation, expectedKind: String) throws {

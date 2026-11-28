@@ -243,6 +243,30 @@ struct RemoteOperationHandlersTests {
         #expect(remote.worktreeID == nil && remote.branch == "main" && !remote.attached)
     }
 
+    @Test func renamingASessionTrimsTheTitleAndRefusesAnEmptyOne() async throws {
+        let fixture = try await Fixture.make(); defer { fixture.cleanup() }
+        let session = fixture.shellSession(worktreeID: nil, path: fixture.folder.canonicalPath, title: "Shell · main")
+        try await fixture.runtime.store.save(session)
+        try await fixture.runtime.start()
+        let handlers = fixture.handlers()
+
+        guard case .success(.ack) = await handlers.handle(.renameSession(RenameSessionRequest(sessionID: session.id, title: "  Review fixes ")), deviceID: UUID()) else {
+            Issue.record("Rename was not acknowledged"); return
+        }
+        #expect(try await handlers.inventory().sessions.first { $0.id == session.id }?.title == "Review fixes")
+
+        guard case .failure(let empty) = await handlers.handle(.renameSession(RenameSessionRequest(sessionID: session.id, title: "   ")), deviceID: UUID()) else {
+            Issue.record("Renamed to an empty title"); return
+        }
+        #expect(empty.code == "invalid")
+        #expect(try await handlers.inventory().sessions.first { $0.id == session.id }?.title == "Review fixes")
+
+        guard case .failure(let missing) = await handlers.handle(.renameSession(RenameSessionRequest(sessionID: UUID(), title: "Other")), deviceID: UUID()) else {
+            Issue.record("Renamed a missing session"); return
+        }
+        #expect(missing.code == "missing_session")
+    }
+
     @Test func digestIsStableAndRevisionBumpsOnlyWhenContentChanges() async throws {
         let fixture = try await Fixture.make(); defer { fixture.cleanup() }
         try await fixture.runtime.start()

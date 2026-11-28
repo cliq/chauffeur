@@ -184,6 +184,17 @@ public struct ResumeSessionRequest: Codable, Equatable, Sendable {
     }
 }
 
+/// Gives a session a new title. The Mac trims it and refuses an empty one.
+public struct RenameSessionRequest: Codable, Equatable, Sendable {
+    public var sessionID: UUID
+    public var title: String
+
+    public init(sessionID: UUID, title: String) {
+        self.sessionID = sessionID
+        self.title = title
+    }
+}
+
 /// One piece of a file the phone sends to the Mac. Chunks arrive in order; `offset` is where
 /// `data` starts, and the upload finishes when `offset + data.count == totalBytes`. Resending a
 /// chunk the Mac already has is accepted, so a retry after a lost response is safe.
@@ -234,6 +245,7 @@ public enum RemoteOperation: Equatable, Sendable, Codable {
     case createGroup(CreateGroupRequest)
     case stopSession(StopSessionRequest)
     case resumeSession(ResumeSessionRequest)
+    case renameSession(RenameSessionRequest)
     case listSessionDocuments(SessionDocumentsRequest)
     case readDocument(DocumentReadRequest)
     case readDocumentChunk(DocumentChunkRequest)
@@ -263,6 +275,7 @@ public enum RemoteOperation: Equatable, Sendable, Codable {
         case .createGroup: return "createGroup"
         case .stopSession: return "stopSession"
         case .resumeSession: return "resumeSession"
+        case .renameSession: return "renameSession"
         case .listSessionDocuments: return "listSessionDocuments"
         case .readDocument: return "readDocument"
         case .readDocumentChunk: return "readDocumentChunk"
@@ -315,6 +328,8 @@ public enum RemoteOperation: Equatable, Sendable, Codable {
             self = .stopSession(try container.decode(StopSessionRequest.self, forKey: .payload))
         case "resumeSession":
             self = .resumeSession(try container.decode(ResumeSessionRequest.self, forKey: .payload))
+        case "renameSession":
+            self = .renameSession(try container.decode(RenameSessionRequest.self, forKey: .payload))
         case "listSessionDocuments":
             self = .listSessionDocuments(try container.decode(SessionDocumentsRequest.self, forKey: .payload))
         case "readDocument":
@@ -380,6 +395,8 @@ public enum RemoteOperation: Equatable, Sendable, Codable {
         case .stopSession(let payload):
             try container.encode(payload, forKey: .payload)
         case .resumeSession(let payload):
+            try container.encode(payload, forKey: .payload)
+        case .renameSession(let payload):
             try container.encode(payload, forKey: .payload)
         case .listSessionDocuments(let payload):
             try container.encode(payload, forKey: .payload)

@@ -147,6 +147,11 @@ public final class RemoteHostSession {
         return host.capabilities.contains(RemoteProtocol.sessionResume)
     }
 
+    public var isSessionRenameSupported: Bool {
+        guard case .connected(let host) = connectionState else { return false }
+        return host.capabilities.contains(RemoteProtocol.sessionRename)
+    }
+
     public var isDocumentsSupported: Bool {
         guard case .connected(let host) = connectionState else { return false }
         return host.capabilities.contains(RemoteProtocol.documents)
@@ -527,6 +532,19 @@ public final class RemoteHostSession {
         guard case .ack = result else {
             throw RemoteClientError.invalidResponse("resumeSession returned \(result.kind)")
         }
+    }
+
+    /// Gives a session a new title and refreshes the inventory so the list shows it.
+    public func renameSession(_ sessionID: UUID, title: String) async throws {
+        guard isSessionRenameSupported else {
+            throw RemoteClientError.invalidResponse("Update Chauffeur on the Mac to rename sessions remotely.")
+        }
+        guard let connection else { throw RemoteClientError.disconnected }
+        let result = try await connection.request(.renameSession(RenameSessionRequest(sessionID: sessionID, title: title)))
+        guard case .ack = result else {
+            throw RemoteClientError.invalidResponse("renameSession returned \(result.kind)")
+        }
+        await refreshInventory()
     }
 
     /// Approves or declines an agent removing its own worktree, then refreshes the inventory so the

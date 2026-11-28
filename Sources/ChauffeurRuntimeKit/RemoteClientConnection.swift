@@ -167,7 +167,7 @@ actor RemoteClientConnection: RemoteConnectionHandle {
         case .detachTerminal(let detach):
             result = await self.detach(detach)
         case .listInventory, .listWorktreeBranches, .getSessionProgress, .previewWorktreeDestination, .launch, .getOperationStatus,
-             .getKeepAwake, .setKeepAwakeSettings, .setKeepAwakeTimer, .uploadFileChunk, .resolveTicket, .createGroup, .stopSession, .resumeSession,
+             .getKeepAwake, .setKeepAwakeSettings, .setKeepAwakeTimer, .uploadFileChunk, .resolveTicket, .createGroup, .stopSession, .resumeSession, .renameSession,
              .listSessionDocuments, .readDocument, .readDocumentChunk, .getSuspendPlan, .suspendProject, .restoreProject, .answerWorktreeRemoval:
             result = await dispatcher.handle(request.operation, deviceID: deviceID)
         }

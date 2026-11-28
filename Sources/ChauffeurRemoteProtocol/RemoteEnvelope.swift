@@ -5,7 +5,7 @@ public enum RemoteProtocol {
     /// The runtime's main port in Release and Debug builds; pairing listens on the next port.
     public static let releasePort = 51847
     public static let debugPort = 51848
-    public static let capabilities = ["terminal.binary.v1", "launch.worktree.v1", "inventory.v1", "progress.v1", "worktree.branches.v1", openSessionKinds, keepAwake, fileUpload, ticketResolution, launchCoordination, groupCreation, sessionStop, sessionResume, documents, documentChunks, projectSuspension, worktreeRemovalPrompt]
+    public static let capabilities = ["terminal.binary.v1", "launch.worktree.v1", "inventory.v1", "progress.v1", "worktree.branches.v1", openSessionKinds, keepAwake, fileUpload, ticketResolution, launchCoordination, groupCreation, sessionStop, sessionResume, sessionRename, documents, documentChunks, projectSuspension, worktreeRemovalPrompt]
     /// A client with this capability decodes any session kind (an unknown one as `agent`). Builds without it fail to
     /// decode a whole inventory that names a kind they don't know, so the Mac sends them `shell` instead.
     public static let openSessionKinds = "sessionKinds.open.v1"
@@ -22,6 +22,8 @@ public enum RemoteProtocol {
     public static let sessionStop = "session.stop.v1"
     /// The Mac accepts `resumeSession` and reports `SessionSummary.resumable`.
     public static let sessionResume = "session.resume.v1"
+    /// The Mac accepts `renameSession`.
+    public static let sessionRename = "session.rename.v1"
     /// The Mac accepts `listSessionDocuments` and `readDocument`.
     public static let documents = "documents.v1"
     /// The Mac accepts `readDocumentChunk`, which sends binary files such as images in pieces.

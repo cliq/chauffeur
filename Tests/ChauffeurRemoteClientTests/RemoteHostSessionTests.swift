@@ -180,6 +180,9 @@ struct RemoteHostSessionTests {
         #expect(!session.isSessionResumeSupported)
         await #expect(throws: RemoteClientError.self) { try await session.resumeSession(UUID(), restart: true) }
         #expect(factory.hosts[0].requests(ofKind: "resumeSession").isEmpty)
+        #expect(!session.isSessionRenameSupported)
+        await #expect(throws: RemoteClientError.self) { try await session.renameSession(UUID(), title: "New") }
+        #expect(factory.hosts[0].requests(ofKind: "renameSession").isEmpty)
         #expect(!session.isProjectSuspensionSupported)
         await #expect(throws: RemoteClientError.self) { _ = try await session.suspendPlan(projectID: UUID()) }
         await #expect(throws: RemoteClientError.self) { _ = try await session.restoreProject(UUID(), sessionIDs: []) }
@@ -212,6 +215,20 @@ struct RemoteHostSessionTests {
         let request = try #require(factory.hosts[0].requests(ofKind: "resumeSession").first)
         guard case .resumeSession(let resume) = request.operation else { Issue.record("Missing resumeSession"); return }
         #expect(resume.sessionID == id && resume.restart)
+        #expect(factory.hosts[0].requests(ofKind: "listInventory").count > inventoryRequests)
+    }
+
+    @Test func renameSessionSendsTheTitleAndRefreshesInventory() async throws {
+        let (session, factory) = makeSession()
+        await session.connect()
+        defer { session.disconnect() }
+        let id = UUID()
+        #expect(session.isSessionRenameSupported)
+        let inventoryRequests = factory.hosts[0].requests(ofKind: "listInventory").count
+        try await session.renameSession(id, title: "Review fixes")
+        let request = try #require(factory.hosts[0].requests(ofKind: "renameSession").first)
+        guard case .renameSession(let rename) = request.operation else { Issue.record("Missing renameSession"); return }
+        #expect(rename.sessionID == id && rename.title == "Review fixes")
         #expect(factory.hosts[0].requests(ofKind: "listInventory").count > inventoryRequests)
     }
 
