@@ -53,7 +53,13 @@ struct AppSnapshot: Decodable, Sendable {
         preferences.set([String](), forKey: Self.recentProjectsKey)
     }
     private func applyAppearance() { NSApplication.shared.appearance = appearance.nativeAppearance }
-    struct Navigation: Equatable { var id = UUID(); let route: SessionRoute }
+    /// `takeControl` is set only by Handoff: the window then takes the terminal from the phone.
+    /// `unavailable` replaces the usual message when the session isn't on this Mac.
+    struct Navigation: Equatable {
+        var id = UUID(); let route: SessionRoute
+        var takeControl = false
+        var unavailable: String? = nil
+    }
     struct ProjectNavigation: Equatable { var id = UUID(); let match: ProjectFolderMatch }
     struct FolderSelection: Identifiable { let id = UUID(); let path: String; let matches: [ProjectFolderMatch] }
     struct ProjectCreation: Identifiable { let id = UUID(); var folderPath: String? = nil; var teamID: UUID? = nil }
@@ -109,10 +115,22 @@ struct AppSnapshot: Decodable, Sendable {
             return
         }
         guard let route = SessionRoute(url: url) else { return }
+        openSession(Navigation(route: route))
+    }
+    /// Opens the session an iPhone handed off and takes its terminal from the phone. The phone may
+    /// be connected to another host, whose session this Mac can't open.
+    func continueHandoff(_ handoff: SessionHandoff) {
+        historyDestination = nil
+        let route = SessionRoute(projectID: handoff.link.projectID, sessionID: handoff.link.sessionID)
+        let name = handoff.title.isEmpty ? "The session" : "“\(handoff.title)”"
+        let unavailable = handoff.hostName.map { "\(name) runs on \($0), not on this Mac." } ?? "\(name) isn’t on this Mac."
+        openSession(Navigation(route: route, takeControl: true, unavailable: unavailable))
+    }
+    private func openSession(_ navigation: Navigation) {
         pendingWelcomeRoute = false
         skipAutomaticWindowRestore = true
         pendingFolderRoute = nil; pendingProjectRoute = nil; folderSelection = nil; projectCreation = nil
-        pendingSessionRoute = Navigation(route: route)
+        pendingSessionRoute = navigation
         processPendingRoute()
     }
     func processPendingRoute() {
@@ -130,7 +148,7 @@ struct AppSnapshot: Decodable, Sendable {
         processFolderRoute()
         guard online, let navigation = pendingSessionRoute, let openProjectWindow else { return }
         guard project(navigation.route.projectID) != nil, session(navigation.route.sessionID)?.projectID == navigation.route.projectID else {
-            error = "The notification's project or session is no longer available."
+            error = navigation.unavailable ?? "The notification's project or session is no longer available."
             pendingSessionRoute = nil; openWelcomeWindow?(); return
         }
         guard openedRouteID != navigation.id else { return }

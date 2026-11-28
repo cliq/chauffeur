@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import ChauffeurCore
+import ChauffeurRemoteProtocol
 import ChauffeurTerminalGhostty
 
 @main struct ChauffeurApp: App {
@@ -115,6 +116,20 @@ import ChauffeurTerminalGhostty
             if url == QuitServiceRoute.url { confirmServiceQuit() }
             else { model.openSessionURL(url) }
         }
+    }
+    // Handoff from the iPhone app: the Dock offers the session open on the phone.
+    func application(_ application: NSApplication, continue userActivity: NSUserActivity, restorationHandler: @escaping ([any NSUserActivityRestoring]) -> Void) -> Bool {
+        guard userActivity.activityType == SessionHandoff.activityType() else { return false }
+        guard let handoff = SessionHandoff(userInfo: userActivity.userInfo, scheme: AppBuild.current.urlScheme) else {
+            model.error = "The iPhone handed off a session this version of Chauffeur can’t open."
+            return true
+        }
+        model.continueHandoff(handoff)
+        return true
+    }
+    func application(_ application: NSApplication, didFailToContinueUserActivityWithType userActivityType: String, error: any Error) {
+        guard userActivityType == SessionHandoff.activityType(), (error as NSError).code != NSUserCancelledError else { return }
+        model.error = "Couldn’t continue the session from the iPhone: \(error.localizedDescription)"
     }
     func confirmServiceQuit() {
         guard !preparingToQuit else { return }

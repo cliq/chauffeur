@@ -367,7 +367,8 @@ private struct ProjectWindowContent: View, Equatable {
             .onAppear { layout.linkBrowser = { [model] in model.linkBrowser(forSession: $0) }; restore(); consumeSessionRoute(); consumeProjectRoute(); terminalOpacity = model.terminalStyle.backgroundOpacity }
             .onChange(of: projectModel.slice.pendingSessionRoute) { _, _ in consumeSessionRoute() }
             .onChange(of: projectModel.slice.pendingProjectRoute) { _, _ in consumeProjectRoute() }
-            .onChange(of: online) { _, online in if online { restore(); layout.synchronizeTerminals(model: model) } }
+            // A route that arrived while offline (a Handoff during reconnect) gets no other trigger once this window is open.
+            .onChange(of: online) { _, online in if online { restore(); consumeSessionRoute(); layout.synchronizeTerminals(model: model) } }
             .onChange(of: layout.state) { _, _ in
                 guard layout.loaded else { return }
                 saveLayout(); layout.synchronizeTerminals(model: model)
@@ -1649,6 +1650,11 @@ private struct ProjectWindowContent: View, Equatable {
         layout.state.sidebarVisible = true
         selectSession(session.id)
         model.pendingSessionRoute = nil
+        // Handoff: take the terminal even when this window already shows it, having lost it to the phone.
+        if navigation.takeControl, session.state.isLive {
+            let controller = layout.controller(for: session.id, scrollback: model.snapshot.settings.scrollbackLines, style: model.terminalStyle)
+            controller.detach(); controller.attach(socketPath: model.socketPath, takeControl: true)
+        }
         dismissWindow(id: "welcome")
         layout.window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)

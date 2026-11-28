@@ -55,6 +55,8 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: dev.chauffeur.session
             CFBundleURLSchemes: ["$(CHAUFFEUR_URL_SCHEME)"]
+        # Handoff of the session open on the iPhone; must match the iOS app's type exactly.
+        NSUserActivityTypes: ["$(APP_BUNDLE_ID)$(CHAUFFEUR_BUNDLE_SUFFIX).session"]
         # Private drag payload for reordering the Repositories sidebar.
         UTExportedTypeDeclarations:
           - UTTypeIdentifier: dev.chauffeur.sidebar-item
@@ -134,6 +136,8 @@ targets:
         CFBundleURLTypes:
           - CFBundleURLName: dev.chauffeur.session
             CFBundleURLSchemes: ["$(CHAUFFEUR_URL_SCHEME)"]
+        # Offers the open session to a nearby Mac; must match the Mac app's type exactly.
+        NSUserActivityTypes: ["$(APP_BUNDLE_ID)$(CHAUFFEUR_BUNDLE_SUFFIX).session"]
     settings:
       base:
         PRODUCT_NAME: Chauffeur

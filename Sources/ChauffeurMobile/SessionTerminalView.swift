@@ -18,6 +18,7 @@ struct SessionTerminalView: View {
     @State private var confirmingRestart: SessionSummary?
     @State private var resumeFailure: String?
     @State private var renaming: SessionSummary?
+    @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         VStack(spacing: 0) {
@@ -114,6 +115,11 @@ struct SessionTerminalView: View {
         .task(id: model.selectedTab) {
             await model.attachSelectedTerminalIfNeeded()
         }
+        .userActivity(SessionHandoff.activityType() ?? "", element: handoff) { handoff, activity in
+            activity.title = handoff.title
+            activity.isEligibleForHandoff = true
+            activity.addUserInfoEntries(from: handoff.userInfo(scheme: MobileAppModel.urlScheme))
+        }
         .confirmationDialog(
             "Restart “\(confirmingRestart?.title ?? "")”?",
             isPresented: Binding(get: { confirmingRestart != nil }, set: { if !$0 { confirmingRestart = nil } }),
@@ -131,6 +137,14 @@ struct SessionTerminalView: View {
         } message: {
             Text(resumeFailure ?? "")
         }
+    }
+
+    /// The open session, offered to a nearby Mac through Handoff while this screen shows it.
+    private var handoff: SessionHandoff? {
+        // Only while the terminal is on screen: not under a pushed Documents screen or in the background.
+        guard scenePhase == .active, model.path.last == .terminal, SessionHandoff.activityType() != nil,
+              let id = model.selectedTab, let session = model.session(id) else { return nil }
+        return SessionHandoff(link: SessionLink(projectID: session.projectID, sessionID: session.id), title: session.title, hostName: model.hostName)
     }
 
     /// The session when the Mac can resume or restart its conversation from here.
