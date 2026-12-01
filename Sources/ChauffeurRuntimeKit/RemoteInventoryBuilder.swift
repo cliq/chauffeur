@@ -161,6 +161,7 @@ public struct RemoteInventoryBuilder {
         case .opencode: .opencode
         case .kimi: .kimi
         case .pi: .pi
+        case .antigravity: .antigravity
         case .shell: .shell
         }
     }

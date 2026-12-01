@@ -739,7 +739,7 @@ public actor RuntimeCoordinator {
             if resultWakeApplies(session) { return .typedPrompt }
             return .unavailable(settings.wakeIdleCoordinators
                 ? "Chauffeur can't type into this \(session.launch.preset.kind.displayName) version's prompt"
-                : "Waking idle Codex sessions is turned off in Chauffeur's Settings")
+                : "Waking idle \(session.launch.preset.kind.displayName) sessions is turned off in Chauffeur's Settings")
         }
     }
     func messageWakeValue(_ wake: MessageWake) -> JSONValue {
@@ -1949,6 +1949,7 @@ public actor RuntimeCoordinator {
             let native = try CLIAdapter.launch(session: session, endpoint: endpoint ?? "", ctlPath: ctlPath, integrationDirectory: integration, coordination: coordination, resume: request.resumeConversationID != nil, preparation: preparation ?? LaunchPreparation(), pluginPath: coordination ? try publishPlugin(preset.kind) : nil)
             environment.merge(native.environment) { _, provider in provider }
             if preset.kind == .kimi && coordination { environment["CHAUFFEUR_KIMI_TOKEN"] = token }
+            if preset.kind == .antigravity && coordination { environment["CHAUFFEUR_ANTIGRAVITY_TOKEN"] = token }
             try await persist(session)
             try Task.checkCancellation()
             var preamble: String?
@@ -2367,6 +2368,7 @@ public actor RuntimeCoordinator {
             let native = try CLIAdapter.launch(session: session, endpoint: endpoint ?? "", ctlPath: ctlPath, integrationDirectory: integration, coordination: coordination, resume: true, preparation: preparation ?? LaunchPreparation(), pluginPath: coordination ? try publishPlugin(session.launch.preset.kind) : nil)
             environment.merge(native.environment) { _, provider in provider }
             if session.launch.preset.kind == .kimi && coordination { environment["CHAUFFEUR_KIMI_TOKEN"] = token }
+            if session.launch.preset.kind == .antigravity && coordination { environment["CHAUFFEUR_ANTIGRAVITY_TOKEN"] = token }
             let pane = try await terminals.spawn(session: session, payload: ExecPayload(executable: session.launch.executablePath, arguments: native.arguments, environment: environment, directory: session.launch.workingDirectory), scrollback: settings.scrollbackLines)
             try Task.checkCancellation()
             session.processID = pane.processID; session.terminalIdentity = pane.paneID; session.state = .activityUnknown

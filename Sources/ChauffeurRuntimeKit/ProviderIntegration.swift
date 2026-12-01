@@ -66,7 +66,7 @@ public extension ProviderIntegration {
 }
 
 public enum ProviderIntegrations {
-    public static let all: [any ProviderIntegration] = [CodexIntegration(), ClaudeIntegration(), OpenCodeIntegration(), KimiIntegration(), PiIntegration()]
+    public static let all: [any ProviderIntegration] = [CodexIntegration(), ClaudeIntegration(), OpenCodeIntegration(), KimiIntegration(), PiIntegration(), AntigravityIntegration()]
 }
 
 public extension CLIKind {

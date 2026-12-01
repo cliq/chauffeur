@@ -47,6 +47,7 @@ extension RemoteSessionKind {
         case .opencode: "OpenCode"
         case .kimi: "Kimi Code"
         case .pi: "Pi"
+        case .antigravity: "Antigravity"
         case .shell: "Shell"
         case .agent: "Agent"
         }
@@ -60,6 +61,7 @@ extension RemoteSessionKind {
         case .opencode: "teal"
         case .kimi: "purple"
         case .pi: "pink"
+        case .antigravity: "indigo"
         case .shell, .agent: nil
         }
     }

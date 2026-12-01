@@ -20,9 +20,10 @@ struct ProjectTeamControl: View {
                         ForEach(CLIKind.allCases.filter(\.isAgent), id: \.self) { kind in
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(kind.configurationFolderLabel).fontWeight(.medium)
-                                Text(ShellAgentEnvironment.variableName(for: kind)!).font(.caption.monospaced()).foregroundStyle(.secondary)
+                                if let variable = ShellAgentEnvironment.variableName(for: kind) { Text(variable).font(.caption.monospaced()).foregroundStyle(.secondary) }
                                 Text(team.configurationDirectory(for: kind)).textSelection(.enabled)
-                                if (team.configurationDirectories?[kind.rawValue] ?? "").isEmpty { Text(kind == .opencode ? "Global configuration only" : "Agent default").font(.caption).foregroundStyle(.secondary) }
+                                if !kind.supportsConfigurationFolders, let note = kind.configurationFolderNote { Text(note).font(.caption).foregroundStyle(.secondary) }
+                                else if (team.configurationDirectories?[kind.rawValue] ?? "").isEmpty { Text(kind == .opencode ? "Global configuration only" : "Agent default").font(.caption).foregroundStyle(.secondary) }
                                 else if let note = kind.configurationFolderNote { Text(note).font(.caption).foregroundStyle(.secondary) }
                                 else if (try? Paths.directory(team.configurationDirectory(for: kind))) == nil {
                                     Text("Directory unavailable. Shells keep this value; agent launches require an accessible directory.").font(.caption).foregroundStyle(.orange)

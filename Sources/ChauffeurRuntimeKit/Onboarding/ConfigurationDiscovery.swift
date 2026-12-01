@@ -79,7 +79,7 @@ public struct ConfigurationDiscovery: Sendable {
             do {
                 // Validate now, but persist the stable command/symlink rather than
                 // a versioned installation target that an auto-update removes.
-                let command = override ?? kind.rawValue
+                let command = override ?? kind.defaultExecutable
                 _ = try Paths.executable(command, environment: environment)
                 executables[kind.rawValue] = command
             }

@@ -3,7 +3,8 @@ import Foundation
 /// Configuration-directory variables a shell session inherits so that running an agent CLI by
 /// hand inside it uses the same setup as the project's presets.
 public enum ShellAgentEnvironment {
-    public static func variableName(for kind: CLIKind) -> String? { kind.provider?.configurationEnvironmentKey }
+    /// nil for a CLI with a single profile, which no variable selects.
+    public static func variableName(for kind: CLIKind) -> String? { kind.supportsConfigurationFolders ? kind.provider?.configurationEnvironmentKey : nil }
 
     /// Compatibility for unmigrated teams: first non-archived preset by name
     /// for each agent. Migrated teams read their configuration directly.

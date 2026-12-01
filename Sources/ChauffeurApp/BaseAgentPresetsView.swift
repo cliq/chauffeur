@@ -70,7 +70,7 @@ struct BaseAgentEditor: View {
                 Picker("Agent", selection: $kind) {
                     ForEach(AgentProviders.all, id: \.kind) { Text($0.displayName).tag($0.kind) }
                 }.onChange(of: kind) { _, value in
-                    if AgentProviders.all.contains(where: { $0.kind.rawValue == executable }) { executable = value.rawValue }
+                    if AgentProviders.all.contains(where: { $0.defaultExecutable == executable }) { executable = value.defaultExecutable }
                 }
                 HStack {
                     TextField("Executable", text: $executable).accessibilityIdentifier("base-agent.executable")

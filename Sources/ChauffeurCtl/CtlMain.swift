@@ -11,7 +11,8 @@ import ChauffeurCore
         do {
             var args = Array(CommandLine.arguments.dropFirst())
             let command = args.isEmpty ? "help" : args.removeFirst()
-            if command == "kimi-mcp" { await KimiMCP.run(); return }
+            if command == "kimi-mcp" { await StdioMCPBridge.run(prefix: "CHAUFFEUR_KIMI"); return }
+            if command == "antigravity-mcp" { await StdioMCPBridge.run(prefix: "CHAUFFEUR_ANTIGRAVITY"); return }
             if command == "internal-exec" { try execPayload(args); return }
             var socket = ProcessInfo.processInfo.environment["CHAUFFEUR_SOCKET"] ?? Paths.applicationSupport.appendingPathComponent("runtime/runtime.sock").path
             if let index = args.firstIndex(of: "--socket"), args.indices.contains(index + 1) { socket = args[index + 1]; args.removeSubrange(index...index+1) }
@@ -24,7 +25,7 @@ import ChauffeurCore
                 chauffeurctl diagnostics [--socket PATH]
                 chauffeurctl request METHOD [JSON | --file PATH] [--socket PATH]
                 chauffeurctl event [--session UUID] EVENT [provider-notify-json]
-                chauffeurctl inbox-hook --provider claude|codex|opencode|kimi|pi [--report-stop] [--report-running]
+                chauffeurctl inbox-hook --provider claude|codex|opencode|kimi|pi|antigravity [--report-stop] [--report-running]
                 chauffeurctl wait-for-work [--timeout MINUTES] [--no-milestones] [--json]
 
                 request sends structured commands to the per-user service. Native
@@ -54,6 +55,8 @@ import ChauffeurCore
                 guard let event = args.first, let token = ProcessInfo.processInfo.environment["CHAUFFEUR_SESSION_TOKEN"] else { return }
                 params["event"] = .string(event); params["token"] = .string(token)
                 let payload = HookPayload.parse(args.count > 1 ? Data(args[1].utf8) : hookInput())
+                // An Antigravity subagent's lifecycle is not the session's.
+                guard !payload.fromSubagent else { return }
                 if let nativeID = payload.conversationID { params["nativeConversationID"] = .string(nativeID) }
                 if let hookEvent = payload.hookEvent { params["hookEvent"] = .string(hookEvent) }
                 if let source = payload.source { params["source"] = .string(source) }
@@ -89,8 +92,14 @@ import ChauffeurCore
     /// With --report-stop (Claude), a Stop that is allowed to end the turn is also
     /// reported as turn-finished; a Stop this hook blocks is not the end of the turn.
     private static func inboxHook(_ args: [String], socket: String) async {
-        DispatchQueue.global().asyncAfter(deadline: .now() + hookDeadline) { exit(0) }
+        let antigravity = args.firstIndex(of: "--provider").map { args.dropFirst($0 + 1).first == CLIKind.antigravity.rawValue } ?? false
+        // Antigravity parses every reply, so even a late hook answers with an empty object.
+        DispatchQueue.global().asyncAfter(deadline: .now() + hookDeadline) { if antigravity { HookReply.write(Data("{}\n".utf8)) }; exit(0) }
         let payload = HookPayload.parse(hookInput())
+        if antigravity {
+            await antigravityInboxHook(args, payload: payload, socket: socket)
+            return
+        }
         guard let index = args.firstIndex(of: "--provider"), args.indices.contains(index + 1),
               let provider = CLIKind(rawValue: args[index + 1]), provider.isAgent,
               let token = ProcessInfo.processInfo.environment["CHAUFFEUR_SESSION_TOKEN"],
@@ -120,6 +129,33 @@ import ChauffeurCore
             if let nativeID = payload.conversationID { params["nativeConversationID"] = .string(nativeID) }
             _ = try? await RuntimeClient.call(IPCRequest("event", params: .object(params)), socketPath: socket)
         }
+    }
+    /// Antigravity has no prompt-submit hook: `PreInvocation` runs before every model
+    /// call, and the first call of a turn (`invocationNum` 0) stands in for the prompt.
+    /// Later calls claim like `PostToolUse`. A `Stop` continuation claims nothing.
+    /// Every answered hook prints one JSON object.
+    private static func antigravityInboxHook(_ args: [String], payload: HookPayload, socket: String) async {
+        guard let event = payload.hookEvent, ["PreInvocation", "Stop"].contains(event), !payload.fromSubagent,
+              let token = ProcessInfo.processInfo.environment["CHAUFFEUR_SESSION_TOKEN"] else {
+            HookReply.write(Data("{}\n".utf8)); return
+        }
+        let claimEvent = event == "Stop" ? "Stop" : payload.invocationNumber == 0 ? "UserPromptSubmit" : "PostToolUse"
+        var summary: InboxHintSummary?
+        if !(event == "Stop" && payload.stopHookActive) {
+            var params: [String: JSONValue] = ["token": .string(token), "provider": .string(CLIKind.antigravity.rawValue), "event": .string(claimEvent)]
+            if let nativeID = payload.conversationID { params["nativeConversationID"] = .string(nativeID) }
+            summary = (try? await RuntimeClient.call(IPCRequest("inboxHint", params: .object(params)), socketPath: socket)).flatMap { try? $0.decode(InboxHintSummary.self) }
+        }
+        HookReply.write(InboxHintFormatter.antigravityOutput(event: claimEvent, summary: summary) + Data("\n".utf8))
+        var status: [String: JSONValue] = ["token": .string(token), "hookEvent": .string(event)]
+        if let nativeID = payload.conversationID { status["nativeConversationID"] = .string(nativeID) }
+        if event == "Stop", args.contains("--report-stop"), summary?.block != true {
+            status["event"] = .string("turn-finished")
+            if let background = payload.backgroundTasksActive { status["backgroundTasks"] = .number(Double(background)) }
+        } else if event != "Stop", args.contains("--report-running") {
+            status["event"] = .string("running")
+        } else { return }
+        _ = try? await RuntimeClient.call(IPCRequest("event", params: .object(status)), socketPath: socket)
     }
     /// OpenCode and Pi's plugin hook: always one `{"block","text","waitForWorkers"}` line
     /// once the runtime answers. A continuation Stop (`stop_hook_active`) claims no
@@ -227,5 +263,17 @@ import ChauffeurCore
         defer { argv.forEach { free($0) }; envp.forEach { free($0) } }
         execve(payload.executable, &argv, &envp)
         throw ChauffeurError("exec_failed", "Selected executable could not start", path: payload.executable)
+    }
+}
+
+/// A hook's single reply: whichever of the answer and the deadline's fallback comes first.
+private enum HookReply {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var written = false
+    static func write(_ data: Data) {
+        lock.lock(); defer { lock.unlock() }
+        guard !written else { return }
+        written = true
+        FileHandle.standardOutput.write(data)
     }
 }

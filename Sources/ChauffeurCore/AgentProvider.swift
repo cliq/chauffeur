@@ -58,6 +58,8 @@ public protocol AgentProvider: Sendable {
     var displayName: String { get }
     var installURL: URL { get }
     var badgeColorName: String { get }
+    /// The command name setup looks for and new presets run, e.g. `agy`.
+    var defaultExecutable: String { get }
     /// Recognizes the provider from `--version` output without pinning a release.
     func identifies(version: String) -> Bool
     /// Recognizes the provider from `--version` and `--help` output together.
@@ -72,6 +74,8 @@ public protocol AgentProvider: Sendable {
     /// Variables that select `configurationDirectory` for a launch.
     func environment(configurationDirectory: String) -> [String: String]
     var skillDiscovery: SkillDiscovery { get }
+    /// Teams can select another configuration folder. False when the CLI has a single profile.
+    var supportsConfigurationFolders: Bool { get }
 
     /// Chauffeur-managed options, beyond `LaunchPolicy.commonManagedOptions`.
     var managedOptions: Set<String> { get }
@@ -106,6 +110,8 @@ public protocol AgentProvider: Sendable {
     func validatesConversationID(_ id: String) -> Bool
     /// `SessionStart` sources after which the provider continues in another conversation.
     var identityChangingSources: Set<String> { get }
+    /// An event that moves a session with a recorded conversation to the reported one.
+    func adoptsConversation(hookEvent: String?, source: String?) -> Bool
     func adoptsFirstConversation(hooksTrusted: Bool, hookEvent: String?) -> Bool
     var wakeStrategy: CoordinatorWakeStrategy { get }
     /// The longest `chauffeur_inbox` wait the provider's MCP transport survives.
@@ -116,6 +122,8 @@ public protocol AgentProvider: Sendable {
 }
 
 public extension AgentProvider {
+    var defaultExecutable: String { kind.rawValue }
+    var supportsConfigurationFolders: Bool { true }
     var coordinationLimitation: String? { nil }
     func identifies(version: String, help: String) -> Bool { identifies(version: version) }
     var probesModels: Bool { false }
@@ -134,11 +142,15 @@ public extension AgentProvider {
     var preassignsConversationID: Bool { false }
     func validatesConversationID(_ id: String) -> Bool { UUID(uuidString: id) != nil }
     func adoptsFirstConversation(hooksTrusted: Bool, hookEvent: String?) -> Bool { true }
+    func adoptsConversation(hookEvent: String?, source: String?) -> Bool {
+        guard hookEvent == "SessionStart", let source else { return false }
+        return identityChangingSources.contains(source)
+    }
 }
 
 public enum AgentProviders {
     /// In `CLIKind.allCases` order.
-    public static let all: [any AgentProvider] = [CodexProvider(), ClaudeProvider(), OpenCodeProvider(), KimiProvider(), PiProvider()]
+    public static let all: [any AgentProvider] = [CodexProvider(), ClaudeProvider(), OpenCodeProvider(), KimiProvider(), PiProvider(), AntigravityProvider()]
 }
 
 public extension CLIKind {
@@ -146,6 +158,8 @@ public extension CLIKind {
     var provider: (any AgentProvider)? { AgentProviders.all.first { $0.kind == self } }
     /// The profile folder under the user's home, e.g. `.claude`.
     var defaultHomeFolder: String { provider?.defaultHomeFolder ?? ".\(rawValue)" }
+    var defaultExecutable: String { provider?.defaultExecutable ?? rawValue }
+    var supportsConfigurationFolders: Bool { provider?.supportsConfigurationFolders ?? false }
 }
 
 public struct ClaudeProvider: AgentProvider {

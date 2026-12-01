@@ -94,7 +94,7 @@ struct SettingsView: View {
                     TextField("Snapshot budget (bytes)", value: $retention.snapshotBudgetBytes, format: .number)
                     TextField("Completed message history (days)", value: $retention.completedMessageDays, format: .number)
                     Stepper("Live delegated children per parent: \(retention.maxLiveChildren)", value: $retention.maxLiveChildren, in: 1...32)
-                    Toggle("Wake idle Codex sessions when workers report or awaited messages arrive", isOn: $retention.wakeIdleCoordinators)
+                    Toggle("Wake idle Codex, Kimi and Antigravity sessions when workers report or awaited messages arrive", isOn: $retention.wakeIdleCoordinators)
                         .accessibilityIdentifier("settings.wake-idle-coordinators")
                     Text("Codex can’t wake itself when a background command finishes. When on, Chauffeur types a one-line reminder into an idle Codex session’s empty prompt when one of its workers reports a result or stops, or when a message it asked to wait for arrives. The session can then end its turn instead of keeping it open to wait. Claude sessions wait with a background command instead.").font(.caption).foregroundStyle(.secondary)
                     Button("Save Settings") { model.perform { _ = try await model.call("saveSettings", try .from(retention)) } }
@@ -409,11 +409,18 @@ struct PresetSetEditor: View {
                     }.accessibilityIdentifier("team.agent-selection")
                     Text(selection == .allBase ? "Agent preset changes apply automatically to future launches." : "Add independent copies of agent presets and customize them.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     ForEach(Self.kinds, id: \.self) { kind in
-                        directoryField(kind, value: Binding(get: { directories[kind] ?? "" }, set: { directories[kind] = $0 }))
-                        if presetSet == nil {
-                            NewTeamConfigurationView(pair: Binding(get: { copies[kind]! }, set: { copies[kind] = $0 }),
-                                directory: Binding(get: { directories[kind] ?? "" }, set: { directories[kind] = $0 }),
-                                busy: $previewing, failure: $failure, teamName: name)
+                        if kind.supportsConfigurationFolders {
+                            directoryField(kind, value: Binding(get: { directories[kind] ?? "" }, set: { directories[kind] = $0 }))
+                            if presetSet == nil {
+                                NewTeamConfigurationView(pair: Binding(get: { copies[kind]! }, set: { copies[kind] = $0 }),
+                                    directory: Binding(get: { directories[kind] ?? "" }, set: { directories[kind] = $0 }),
+                                    busy: $previewing, failure: $failure, teamName: name)
+                            }
+                        } else if let note = kind.configurationFolderNote {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(kind.configurationFolderLabel).fontWeight(.medium)
+                                Text(note).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            }
                         }
                     }
                     Text("Leave a directory blank to use the agent’s normal default. These values also apply to new shell terminals.").font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -548,7 +555,7 @@ struct PresetEditor: View {
             Form {
                 Picker("Agent", selection: $kind) { ForEach(AgentProviders.all, id: \.kind) { Text($0.displayName).tag($0.kind) } }
                     .accessibilityIdentifier("preset.agent")
-                    .onChange(of: kind) { _, value in if AgentProviders.all.contains(where: { $0.kind.rawValue == executable }) { executable = value.rawValue } }
+                    .onChange(of: kind) { _, value in if AgentProviders.all.contains(where: { $0.defaultExecutable == executable }) { executable = value.defaultExecutable } }
                 TextField("Name", text: $name, prompt: Text(kind.displayName)).accessibilityIdentifier("preset.name")
                 Text("Optional. Leave blank to name the agent preset “\(kind.displayName)”.").font(.caption).foregroundStyle(.secondary)
                 if let directory = preset?.configurationDirectoryOverride {

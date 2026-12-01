@@ -115,7 +115,7 @@ import ChauffeurCore
     func newPair(kind: CLIKind, teamName: String) -> SetupAgentPair {
         let current = inventory?.configurations.first { $0.kind == kind && $0.isCurrent }?.path
             ?? "\(home)/\(kind.defaultHomeFolder)"
-        return SetupAgentPair(kind: kind, executable: executables[kind.rawValue] ?? kind.rawValue,
+        return SetupAgentPair(kind: kind, executable: executables[kind.rawValue] ?? kind.defaultExecutable,
             choice: .current, sourcePath: CopyCategory.supported(for: kind).isEmpty ? nil : "\(home)/\(kind.defaultHomeFolder)", destinationPath: current)
     }
 
@@ -142,7 +142,7 @@ import ChauffeurCore
                     }
                     for j in self.draft.teams[i].agents.indices {
                         let kind = self.draft.teams[i].agents[j].kind
-                        self.draft.teams[i].agents[j].executable = self.executables[kind.rawValue] ?? kind.rawValue
+                        self.draft.teams[i].agents[j].executable = self.executables[kind.rawValue] ?? kind.defaultExecutable
                     }
                 }
                 self.draft.step = .teams

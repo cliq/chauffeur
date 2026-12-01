@@ -4,10 +4,13 @@ import FoundationNetworking
 #endif
 import ChauffeurCore
 
-/// Kimi persists MCP registrations in its shared home. Without a Chauffeur
-/// launch this is a valid empty server; during a launch it forwards to that
-/// runtime's authenticated HTTP endpoint. No session data lives in the plugin.
-enum KimiMCP {
+/// Kimi and Antigravity load MCP servers from a shared plugin, not per launch.
+/// Without a Chauffeur launch this is a valid empty server; during a launch it
+/// forwards to that runtime's authenticated HTTP endpoint, named by variables
+/// only coordinated launches set. No session data lives in the plugin.
+enum StdioMCPBridge {
+    /// `prefix` names the launch's variables, e.g. `CHAUFFEUR_KIMI` for
+    /// `CHAUFFEUR_KIMI_TOKEN` and `CHAUFFEUR_KIMI_ENDPOINT`.
     private final class NoRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                         newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
@@ -15,10 +18,10 @@ enum KimiMCP {
         }
     }
 
-    static func run() async {
+    static func run(prefix: String) async {
         let environment = ProcessInfo.processInfo.environment
-        let token = environment["CHAUFFEUR_KIMI_TOKEN"] ?? ""
-        let endpoint = environment["CHAUFFEUR_KIMI_ENDPOINT"].flatMap(URL.init(string:))
+        let token = environment[prefix + "_TOKEN"] ?? ""
+        let endpoint = environment[prefix + "_ENDPOINT"].flatMap(URL.init(string:))
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 360
         configuration.timeoutIntervalForResource = 360
@@ -49,7 +52,8 @@ enum KimiMCP {
             case "tools/list": result = .object(["tools": .array([])])
             case "ping": result = .object([:])
             default:
-                return error(id: id, message: "Chauffeur tools are available in Chauffeur sessions")
+                // Antigravity probes `server/discover` first and falls back on method-not-found.
+                return error(id: id, code: -32601, message: "Chauffeur tools are available in Chauffeur sessions")
             }
             reply = .object(["jsonrpc": .string("2.0"), "id": id, "result": result])
         } else if let endpoint, endpoint.scheme == "http", endpoint.host == "127.0.0.1", endpoint.path == "/mcp" {
@@ -62,7 +66,7 @@ enum KimiMCP {
                 request.httpBody = Data(line.utf8)
                 let (data, response) = try await session.data(for: request)
                 guard (response as? HTTPURLResponse)?.statusCode == 200, data.count <= 1024 * 1024 else {
-                    throw ChauffeurError("kimi_mcp", "Chauffeur MCP request failed")
+                    throw ChauffeurError("stdio_mcp", "Chauffeur MCP request failed")
                 }
                 reply = try JSONCoding.decode(JSONValue.self, from: data)
             } catch { reply = self.error(id: id, message: "Chauffeur MCP request failed") }
@@ -70,8 +74,8 @@ enum KimiMCP {
         return reply
     }
 
-    private static func error(id: JSONValue, message: String) -> JSONValue {
-        .object(["jsonrpc": .string("2.0"), "id": id, "error": .object(["code": .number(-32603), "message": .string(message)])])
+    private static func error(id: JSONValue, code: Double = -32603, message: String) -> JSONValue {
+        .object(["jsonrpc": .string("2.0"), "id": id, "error": .object(["code": .number(code), "message": .string(message)])])
     }
     /// Requests can finish out of order; each JSON-RPC line stays intact.
     private actor Output {

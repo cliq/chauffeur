@@ -24,6 +24,7 @@ extension AgentBadge {
         case "teal": .teal
         case "purple": .purple
         case "pink": .pink
+        case "indigo": .indigo
         default: .gray
         }
     }

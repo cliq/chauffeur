@@ -22,6 +22,7 @@ not a completed real-provider support matrix.
 | OpenCode | 1.18.32 | Plugin status, MCP, inbox continuation, coordinator waiting and composer detection verified in the [V9 spike](decisions/V9-opencode-integration.md) with a local MLX model; end-to-end evidence below under [OpenCode](#opencode) |
 | Kimi Code | 2.1.1 | CLI identification, shared-home plugin loading, MCP handshake through the stdio bridge, lifecycle hooks, ordinary CLI use and explicit resume checked with a local mock model. Initial-task trust/composer handling is covered by a terminal fixture. |
 | Pi | 0.87.1 | Extension loading, authenticated tool bridge against a mock MCP server, lifecycle reporting, standard composer and saved-session resume checked with isolated profiles and a local mock model; see [Pi](#pi) |
+| Antigravity CLI | 1.5.15 | Shared-plugin hooks and MCP bridge, workspace trust before the initial task, status, conversation adoption, prompt-time inbox reminder and explicit resume checked against the signed-in account with Gemini 3.8 Flash (Low); see [Antigravity CLI](#antigravity-cli) |
 
 `Prototypes/native_profile_selection.py` verifies two concurrent native project
 windows per current CLI in the signed Release app. Native `/status` account
@@ -305,3 +306,99 @@ fixtures exercise lifecycle, inbox continuation, waiting, cancellation,
 request timeouts and nested-process handling. Swift fixtures cover profile
 isolation, launch arguments, discovery, authentication and migration. Real
 provider OAuth and paid-model coordination were not exercised.
+
+## Antigravity CLI
+
+Antigravity CLI 1.5.15 was inspected on 2026-11-23. It is Google's terminal
+agent (`agy`), the successor to Gemini CLI, installed with
+`curl -fsSL https://antigravity.google/cli/install.sh | bash` into
+`~/.local/bin/agy`; it updates itself. The Antigravity desktop app and IDE are
+separate products. The IDE also installs an `agy` editor launcher, which
+identification rejects: Chauffeur requires a bare semver `--version` and the
+CLI's flag usage (`Usage of agy:`, `--prompt-interactive`, `--conversation`).
+Setup and new presets look for `agy`.
+
+The CLI has one profile: settings, conversations and skills live in
+`~/.gemini/antigravity-cli` and plugins in `~/.gemini/config/plugins`, and no
+variable selects another folder. A team that names a different folder fails to
+launch with an explanation, and setup copies nothing. Setup opens interactive
+`agy`, which shows Google sign-in when no account is signed in. The status
+check runs `agy models`, which lists models only when signed in (or with a
+Gemini API key or ADC) and does not run a model. Model suggestions come from the
+same list; reasoning maps to `--effort`.
+
+`--settings` rejects `hooks` and `mcpServers`, so coordinated launches write a
+shared `chauffeur` plugin (`plugin.json`, `hooks.json`, `mcp_config.json`) into
+`~/.gemini/config/plugins/chauffeur`. A directly written plugin loads without
+`agy plugin install`. Its hooks act only when the launch sets
+`CHAUFFEUR_ANTIGRAVITY_TOKEN` and otherwise print `{}`. Its MCP server is
+`chauffeurctl antigravity-mcp`, a stdio bridge that lists no tools outside a
+coordinated launch and otherwise forwards to the launching runtime. Hooks and
+stdio MCP servers inherit the launch environment. The plugin holds the helper
+path and environment references, never a session ID or token. A different
+plugin named `chauffeur` is preserved and reported as a launch error. So is a
+Chauffeur plugin disabled with `agy plugin disable chauffeur`, which the CLI
+records in `~/.gemini/config/config.json`. Outside Chauffeur, plain `agy` shows
+the server connected with no tools and the hooks listed under `/hooks`.
+
+Each coordinated launch also passes a `--settings` file the CLI never saves.
+It allows `mcp(chauffeur_chauffeur/*)`, so Chauffeur's tools run without
+approval prompts in every agent mode. The layer merges with saved rules: a saved
+`deny` for the same tools still wins. Plugin servers are namespaced
+`<plugin>_<server>`, and Chauffeur's tools are eager, so the model sees them as
+`mcp_chauffeur_chauffeur_<tool>` without first looking them up. Their
+timeout is 360 s; the CLI's default is 180 s. A session that runs with
+`--dangerously-skip-permissions`, as delegated workers do, also lists its
+checkout in `trustedWorkspaces`, because that flag does not skip the workspace
+trust prompt. Other sessions answer trust in the terminal. The initial task is
+passed as `--prompt-interactive=<task>`, which the CLI submits once trust is
+answered, and the attached form keeps a leading dash. Resume uses
+`--conversation=<uuid>`. Extra folders use `--add-dir`.
+
+There is no prompt-submit or notification hook:
+
+- `PreInvocation` runs before every model call. The first call of a turn
+  (`invocationNum` 0) stands in for prompt submission, and later calls stand in
+  for tool results. Both report Running and add any inbox reminder as an
+  ephemeral step.
+- `PostToolUse` reports Running.
+- `Stop` reports Turn finished. With new mail it continues once with a
+  `{"decision":"continue"}` reason instead. `continuationActive` stayed `false`
+  on the repeated `Stop`, so the ledger's per-turn Stop limit prevents a loop.
+  `fullyIdle: false` marks background work.
+- `SessionStart` has no source. It fires on the first message of each new
+  conversation (launch, `/clear`, `/new`) and not on `--conversation` resume,
+  so every `SessionStart` moves the session to its conversation.
+- Subagents run as their own conversations and fire the same hooks, with an
+  empty `lastUserInput`. Main-conversation events always carry the user's
+  message, including after `/clear` and when a subagent's report resumes the
+  parent. `chauffeurctl` ignores events with an empty `lastUserInput`, so
+  subagents change neither the status nor the conversation. While a subagent
+  runs, the parent's `Stop` reports `fullyIdle: false`, and the session waits
+  on background work until the parent's next turn.
+
+Esc does not fire `Stop`, so an interrupted turn stays Running until the next
+event. Permission dialogs fire no hook, so approval prompts are not reported as
+Needs attention. Idle coordinators are woken by a typed prompt. Follow-ups
+require the recognized composer: a `>` line between two rules with
+`? for shortcuts` below. A mode hint such as `Auto mode: … (shift+tab to
+cycle)` counts as empty while the cursor sits at its start. The footer reads
+`esc to cancel` while busy, and dialogs move the cursor out of the box.
+A nested `agy` that the agent itself runs inside a coordinated session would
+report as that session; this was not exercised. Inherited `ANTIGRAVITY_*`
+variables are removed from launches. Chauffeur's skills are installed in
+`~/.gemini/antigravity-cli/skills`, which the CLI lists once as slash commands.
+The team settings show the single profile instead of a folder picker.
+
+`Prototypes/antigravity_live_smoke.py` runs two coordinated sessions through a
+throwaway runtime with the real HOME and signed-in account, using
+`gemini-3.8-flash-low`. It checks trust, the initial task, the discover tool and
+a shell command, Running → Turn finished, and the adopted conversation UUID.
+It then delegates to a worker in a new worktree. The worker starts without a
+trust prompt, runs and reports, and the result wakes the idle coordinator
+through a typed prompt; the coordinator then reads the result. It also checks a
+prompt-time reminder for mail from the second session, and resume. The reminder
+came from a neutral prompt and the model read its inbox.
+The script removes the plugin (unless it existed before) and the trust entries
+it created. Stop continuation with live mail was checked only with fixtures and
+an earlier hook probe.

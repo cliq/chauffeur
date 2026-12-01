@@ -295,6 +295,14 @@ public actor FileStore {
             try manager.createDirectory(at: piMarker.deletingLastPathComponent(), withIntermediateDirectories: true)
             try Data("{}".utf8).write(to: piMarker, options: .atomic)
         }
+        let antigravityMarker = root.appendingPathComponent("migrations/antigravity-base-preset/complete.json")
+        if !manager.fileExists(atPath: antigravityMarker.path) {
+            if !snapshot.baseAgentPresets.contains(where: { $0.value.kind == .antigravity }), snapshot.baseAgentPresets.contains(where: { !$0.value.archived }) {
+                try save(BaseAgentPreset(name: "Antigravity", kind: .antigravity, executable: CLIKind.antigravity.defaultExecutable))
+            }
+            try manager.createDirectory(at: antigravityMarker.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("{}".utf8).write(to: antigravityMarker, options: .atomic)
+        }
         let kimiMarker = root.appendingPathComponent("migrations/kimi-base-preset/complete.json")
         if !manager.fileExists(atPath: kimiMarker.path) {
             if !snapshot.baseAgentPresets.contains(where: { $0.value.kind == .kimi }), snapshot.baseAgentPresets.contains(where: { !$0.value.archived }) {

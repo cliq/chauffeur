@@ -24,12 +24,12 @@ struct TeamDetailView: View {
             Text(set.agentSelection == .allBase ? "Uses all agent presets. Changes to agent presets apply to new launches." : "Custom presets are independent copies. Team directories apply to every agent.").font(.callout).foregroundStyle(.secondary)
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 12, verticalSpacing: 4) {
                 ForEach(CLIKind.allCases.filter(\.isAgent), id: \.self) { kind in
-                    let variable = ShellAgentEnvironment.variableName(for: kind)!
+                    let variable = ShellAgentEnvironment.variableName(for: kind)
                     GridRow {
                         Text(kind.configurationFolderLabel).foregroundStyle(.secondary).gridColumnAlignment(.trailing)
                         Text(set.configurationDirectory(for: kind)).font(.caption).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                     }
-                    .help("\(variable)=\(set.configurationDirectory(for: kind))")
+                    .help(variable.map { "\($0)=\(set.configurationDirectory(for: kind))" } ?? kind.configurationFolderNote ?? "")
                 }
             }
             if let browser = set.linkBrowser {

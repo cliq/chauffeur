@@ -13,6 +13,7 @@ public enum RemoteSessionKind: String, Codable, Sendable, CaseIterable {
     case opencode
     case kimi
     case pi
+    case antigravity
     case shell
     /// An agent this build doesn't know, from a newer Mac.
     case agent

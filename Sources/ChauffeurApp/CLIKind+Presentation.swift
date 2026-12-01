@@ -11,6 +11,10 @@ extension CLIKind {
     }
 
     var configurationFolderNote: String? {
-        self == .opencode ? "Loaded on top of the global OpenCode configuration (~/.config/opencode)." : nil
+        switch self {
+        case .opencode: "Loaded on top of the global OpenCode configuration (~/.config/opencode)."
+        case _ where !supportsConfigurationFolders: "\(displayName) has a single profile (~/\(defaultHomeFolder)); teams can't select another folder."
+        default: nil
+        }
     }
 }

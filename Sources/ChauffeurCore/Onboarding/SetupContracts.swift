@@ -10,7 +10,8 @@ public enum CopyCategory: String, Codable, CaseIterable, Sendable {
         // `OPENCODE_CONFIG_DIR` layers over the global directory: copying would load it twice (V9).
         case .kimi: [.instructions, .reusable]
         case .pi: [.preferences, .instructions, .reusable]
-        case .opencode, .shell: []
+        // One profile per account: the CLI has no variable that selects another folder.
+        case .opencode, .antigravity, .shell: []
         }
     }
 }
