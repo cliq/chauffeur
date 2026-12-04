@@ -148,6 +148,9 @@ struct SessionsView: View {
                         setSettings: { await model.setKeepAwakeSettings($0) },
                         setTimer: { await model.setKeepAwakeTimer(until: $0) }
                     )
+                    if model.networkSharingIsSupported {
+                        NetworkSharingSection(model: model)
+                    }
                     Section {
                         Button("Disconnect", role: .destructive) {
                             showingSettings = false

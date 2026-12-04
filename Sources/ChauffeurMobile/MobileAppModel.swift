@@ -45,6 +45,10 @@ enum MobileRoute: Hashable {
     case progress(sessionID: UUID)
     case documents(sessionID: UUID)
     case document(sessionID: UUID, path: String)
+    /// A view a plugin file on the Mac offers for the session, such as a device's screen.
+    case pluginView(sessionID: UUID, view: PluginViewSummary)
+    /// Agent requests this phone made on its network.
+    case networkLog
     /// The new-session steps: project, repository, checkout, an optional new worktree, then Launch.
     /// `MobileAppModel.newSessionRoute` skips a step that has only one choice.
     case newSession
@@ -126,12 +130,15 @@ final class MobileAppModel {
     private(set) var keepAwakeMutationError: String?
     /// A session link waiting for a connection to the selected Mac (or for its inventory).
     private(set) var pendingSessionRoute: SessionLink?
+    /// Plugin views the Mac offers for each session, loaded when its terminal opens.
+    var pluginViews: [UUID: [PluginViewSummary]] = [:]
+    @ObservationIgnored var networkSharingExpiry: Task<Void, Never>?
 
     @ObservationIgnored let credentials: any CredentialStore
     @ObservationIgnored let makeTerminalAdapter: @MainActor () -> any TerminalEngineAdapter
     @ObservationIgnored private let makeJournal: (UUID) -> any PendingOperationJournal
     /// Where the selected Mac is remembered; `nil` keeps it for this model only.
-    @ObservationIgnored private let defaults: UserDefaults?
+    @ObservationIgnored let defaults: UserDefaults?
     private static let selectedHostKey = "chauffeur.remote.selectedHostID"
     private static let recentLaunchesKey = "chauffeur.remote.recentLaunches"
     private static let recentLaunchLimit = 10
@@ -315,8 +322,11 @@ final class MobileAppModel {
         }
         connectError = nil
         if let session, session.savedHost.hostID != savedHost.hostID { replaceSession() }
+        let isNew = self.session == nil
         let session = self.session ?? RemoteHostSession(host: savedHost, journal: makeJournal(savedHost.hostID))
         self.session = session
+        // After `self.session` is set: the expiry timer reads it.
+        if isNew { restoreNetworkSharing(on: session) }
         let wasConnected = isConnected
         await session.connect()
         guard case .connected = session.connectionState else { return }
@@ -836,6 +846,7 @@ final class MobileAppModel {
         session?.disconnect()
         tearDownTerminals()
         session = nil
+        pluginViews = [:]
     }
 
     private func tearDownTerminals() {

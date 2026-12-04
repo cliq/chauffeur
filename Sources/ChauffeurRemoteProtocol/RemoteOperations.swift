@@ -253,6 +253,10 @@ public enum RemoteOperation: Equatable, Sendable, Codable {
     case suspendProject(SuspendProjectRequest)
     case restoreProject(RestoreProjectRequest)
     case answerWorktreeRemoval(AnswerWorktreeRemovalRequest)
+    case listSessionPlugins(SessionPluginsRequest)
+    case fetchPluginImage(PluginImageRequest)
+    case setNetworkSharing(NetworkSharingState)
+    case answerDeviceRequest(DeviceHTTPAnswer)
 
     public var kind: String {
         switch self {
@@ -283,6 +287,10 @@ public enum RemoteOperation: Equatable, Sendable, Codable {
         case .suspendProject: return "suspendProject"
         case .restoreProject: return "restoreProject"
         case .answerWorktreeRemoval: return "answerWorktreeRemoval"
+        case .listSessionPlugins: return "listSessionPlugins"
+        case .fetchPluginImage: return "fetchPluginImage"
+        case .setNetworkSharing: return "setNetworkSharing"
+        case .answerDeviceRequest: return "answerDeviceRequest"
         }
     }
 
@@ -344,6 +352,14 @@ public enum RemoteOperation: Equatable, Sendable, Codable {
             self = .restoreProject(try container.decode(RestoreProjectRequest.self, forKey: .payload))
         case "answerWorktreeRemoval":
             self = .answerWorktreeRemoval(try container.decode(AnswerWorktreeRemovalRequest.self, forKey: .payload))
+        case "listSessionPlugins":
+            self = .listSessionPlugins(try container.decode(SessionPluginsRequest.self, forKey: .payload))
+        case "fetchPluginImage":
+            self = .fetchPluginImage(try container.decode(PluginImageRequest.self, forKey: .payload))
+        case "setNetworkSharing":
+            self = .setNetworkSharing(try container.decode(NetworkSharingState.self, forKey: .payload))
+        case "answerDeviceRequest":
+            self = .answerDeviceRequest(try container.decode(DeviceHTTPAnswer.self, forKey: .payload))
         default:
             throw DecodingError.dataCorrupted(
                 DecodingError.Context(
@@ -412,6 +428,14 @@ public enum RemoteOperation: Equatable, Sendable, Codable {
             try container.encode(payload, forKey: .payload)
         case .answerWorktreeRemoval(let payload):
             try container.encode(payload, forKey: .payload)
+        case .listSessionPlugins(let payload):
+            try container.encode(payload, forKey: .payload)
+        case .fetchPluginImage(let payload):
+            try container.encode(payload, forKey: .payload)
+        case .setNetworkSharing(let payload):
+            try container.encode(payload, forKey: .payload)
+        case .answerDeviceRequest(let payload):
+            try container.encode(payload, forKey: .payload)
         }
     }
 }
@@ -436,6 +460,8 @@ public enum RemoteResult: Equatable, Sendable, Codable {
     case documentChunk(DocumentChunk)
     case suspendPlan(RemoteSuspendPlan)
     case restoreResult(RemoteRestoreResult)
+    case sessionPlugins(SessionPluginList)
+    case pluginImage(PluginImage)
     case ack
 
     public var kind: String {
@@ -457,6 +483,8 @@ public enum RemoteResult: Equatable, Sendable, Codable {
         case .documentChunk: return "documentChunk"
         case .suspendPlan: return "suspendPlan"
         case .restoreResult: return "restoreResult"
+        case .sessionPlugins: return "sessionPlugins"
+        case .pluginImage: return "pluginImage"
         case .ack: return "ack"
         }
     }
@@ -499,6 +527,10 @@ public enum RemoteResult: Equatable, Sendable, Codable {
             self = .suspendPlan(try container.decode(RemoteSuspendPlan.self, forKey: .payload))
         case "restoreResult":
             self = .restoreResult(try container.decode(RemoteRestoreResult.self, forKey: .payload))
+        case "sessionPlugins":
+            self = .sessionPlugins(try container.decode(SessionPluginList.self, forKey: .payload))
+        case "pluginImage":
+            self = .pluginImage(try container.decode(PluginImage.self, forKey: .payload))
         case "ack":
             self = .ack
         default:
@@ -548,6 +580,10 @@ public enum RemoteResult: Equatable, Sendable, Codable {
         case .suspendPlan(let payload):
             try container.encode(payload, forKey: .payload)
         case .restoreResult(let payload):
+            try container.encode(payload, forKey: .payload)
+        case .sessionPlugins(let payload):
+            try container.encode(payload, forKey: .payload)
+        case .pluginImage(let payload):
             try container.encode(payload, forKey: .payload)
         case .ack:
             break

@@ -171,6 +171,13 @@ directory. Read it when the user asks you to resume or continue work there.
 Write one when the user asks, for example before ending a session they will
 resume later, and keep what still applies from the existing note.
 
+`chauffeur_phone_http` makes an HTTP request from the user's iPhone, on the
+network the phone is on, for example to reach a device on the user's local
+network while they work away from this host. It works only while the user has
+your session open in the Chauffeur iPhone app with network sharing on, and
+fails at once with the reason otherwise: tell the user what to do instead of
+retrying.
+
 ## Follow-up, closure, and recovery
 
 An ordinary message is mailbox data and never starts a terminal turn. Use

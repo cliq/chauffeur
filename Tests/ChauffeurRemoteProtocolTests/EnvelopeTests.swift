@@ -49,7 +49,12 @@ struct EnvelopeTests {
             .getSuspendPlan(SuspendPlanRequest(projectID: UUID())),
             .suspendProject(SuspendProjectRequest(projectID: UUID(), interruptBusy: true)),
             .restoreProject(RestoreProjectRequest(projectID: UUID(), sessionIDs: [UUID()], shownSessionIDs: [UUID(), UUID()])),
-            .answerWorktreeRemoval(AnswerWorktreeRemovalRequest(requestID: UUID(), approve: true))
+            .answerWorktreeRemoval(AnswerWorktreeRemovalRequest(requestID: UUID(), approve: true)),
+            .listSessionPlugins(SessionPluginsRequest(sessionID: UUID())),
+            .fetchPluginImage(PluginImageRequest(sessionID: UUID(), pluginID: "ps5", viewID: "screen")),
+            .setNetworkSharing(NetworkSharingState(enabled: true, scope: .anyAddress)),
+            .answerDeviceRequest(DeviceHTTPAnswer(requestID: UUID(), response: DeviceHTTPResponse(status: 200, url: "http://10.0.0.2/", headers: [HTTPHeaderField(name: "Content-Type", value: "text/plain")], body: Data("ok".utf8), truncated: true))),
+            .answerDeviceRequest(DeviceHTTPAnswer(requestID: UUID(), error: RemoteError(code: "blocked_by_scope", message: "Not private")))
         ]
     }
 
@@ -73,6 +78,8 @@ struct EnvelopeTests {
                 blockers: [.init(sessionID: UUID(), title: "Kimi", reason: "Close it first.")]
             )),
             .restoreResult(RemoteRestoreResult(restored: [UUID()], failures: [.init(sessionID: UUID(), title: "Agent", message: "Missing checkout")])),
+            .sessionPlugins(SessionPluginList(sessionID: UUID(), views: [PluginViewSummary(pluginID: "ps5", viewID: "screen", pluginTitle: "PS5", title: "PS5 Screen", kind: "image", refreshSeconds: 3)])),
+            .pluginImage(PluginImage(pluginID: "ps5", viewID: "screen", contentType: "image/jpeg", fetchedAt: Date(timeIntervalSince1970: 5_000), data: Data([0xFF, 0xD8]))),
             .ack
         ]
     }
@@ -84,7 +91,9 @@ struct EnvelopeTests {
             .attachmentEnded(generation: 2, reason: .slowConsumer, message: "too slow"),
             .attachmentEnded(generation: 2, reason: .revoked, message: nil),
             .operationUpdated(operationStatus),
-            .accessRevoked
+            .accessRevoked,
+            .deviceHTTPRequest(DeviceHTTPRequest(sessionID: UUID(), sessionTitle: "Agent", method: "POST", url: "http://192.168.1.1/api", headers: [HTTPHeaderField(name: "X-Key", value: "1")],
+                                                 body: Data("{}".utf8), timeoutSeconds: 20, allowInsecureTLS: true))
         ]
     }
 
@@ -124,7 +133,8 @@ struct EnvelopeTests {
             "hello", "pair", "listInventory", "listWorktreeBranches", "previewWorktreeDestination", "launch",
             "getOperationStatus", "attachTerminal", "terminalResize", "detachTerminal", "getKeepAwake",
             "setKeepAwakeSettings", "setKeepAwakeTimer", "resolveTicket", "createGroup", "stopSession",
-            "resumeSession", "renameSession", "getSuspendPlan", "suspendProject", "restoreProject", "answerWorktreeRemoval"
+            "resumeSession", "renameSession", "getSuspendPlan", "suspendProject", "restoreProject", "answerWorktreeRemoval",
+            "listSessionPlugins", "fetchPluginImage", "setNetworkSharing", "answerDeviceRequest", "answerDeviceRequest"
         ]
     ))
     func remoteOperationKindStrings(operation: RemoteOperation, expectedKind: String) throws {
@@ -136,7 +146,7 @@ struct EnvelopeTests {
     @Test(arguments: zip(
         remoteResultCases(),
         ["hostInfo", "pairing", "inventory", "worktreeBranches", "worktreeDestination", "operation", "attachment", "keepAwake", "ticketSuggestion", "ticketSuggestion", "group",
-         "suspendPlan", "restoreResult", "ack"]
+         "suspendPlan", "restoreResult", "sessionPlugins", "pluginImage", "ack"]
     ))
     func remoteResultKindStrings(result: RemoteResult, expectedKind: String) throws {
         let data = try RemoteJSON.encode(result)
@@ -146,7 +156,7 @@ struct EnvelopeTests {
 
     @Test(arguments: zip(
         remoteEventCases(),
-        ["inventoryChanged", "sessionChanged", "attachmentEnded", "attachmentEnded", "operationUpdated", "accessRevoked"]
+        ["inventoryChanged", "sessionChanged", "attachmentEnded", "attachmentEnded", "operationUpdated", "accessRevoked", "deviceHTTPRequest"]
     ))
     func remoteEventKindStrings(event: RemoteEvent, expectedKind: String) throws {
         let data = try RemoteJSON.encode(event)

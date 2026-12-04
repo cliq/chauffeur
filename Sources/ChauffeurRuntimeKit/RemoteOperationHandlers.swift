@@ -8,6 +8,8 @@ import ChauffeurRemoteProtocol
 public actor RemoteOperationHandlers {
     private let runtime: RuntimeCoordinator
     private let journal: RemoteOperationJournal
+    /// The data root; plugin files live in its `plugins` folder.
+    private let root: URL
     private let hostName: String
     private let isAttached: @Sendable (UUID) async -> Bool
     private let uploads: RemoteUploadStore
@@ -22,6 +24,7 @@ public actor RemoteOperationHandlers {
         self.runtime = runtime
         self.uploads = uploads
         self.journal = RemoteOperationJournal(root: root)
+        self.root = root
         self.hostName = hostName
         self.isAttached = isAttached
     }
@@ -32,7 +35,7 @@ public actor RemoteOperationHandlers {
     /// and detachTerminal, which the listener layer owns.
     public func handle(_ operation: RemoteOperation, deviceID: UUID) async -> Result<RemoteResult, RemoteError> {
         switch operation {
-        case .hello, .pair, .attachTerminal, .terminalResize, .detachTerminal:
+        case .hello, .pair, .attachTerminal, .terminalResize, .detachTerminal, .setNetworkSharing, .answerDeviceRequest:
             return .failure(RemoteError(code: "unsupported_operation", message: "\(operation.kind) is handled by the connection layer"))
         case .uploadFileChunk(let chunk):
             do { return .success(.uploadedFile(try await uploads.receive(chunk, deviceID: deviceID))) }
@@ -105,6 +108,28 @@ public actor RemoteOperationHandlers {
                                          size: Int64(stat.size), offset: request.offset, data: data)
                 }.value
                 return .success(.documentChunk(chunk))
+            } catch { return .failure(Self.remoteError(error)) }
+        case .listSessionPlugins(let request):
+            do {
+                let (folderPath, workingDirectory) = try await pluginContext(sessionID: request.sessionID)
+                let (plugins, failures) = PluginCatalog.load(root: root)
+                for failure in failures { await runtime.record(failure) }
+                let views = PluginCatalog.summaries(plugins, folderPath: folderPath, workingDirectory: workingDirectory)
+                return .success(.sessionPlugins(SessionPluginList(sessionID: request.sessionID, views: views)))
+            } catch { return .failure(Self.remoteError(error)) }
+        case .fetchPluginImage(let request):
+            do {
+                let (folderPath, workingDirectory) = try await pluginContext(sessionID: request.sessionID)
+                // Only a view the session's plugins name: the phone never supplies a URL.
+                guard let plugin = PluginCatalog.load(root: root).plugins.first(where: { $0.id == request.pluginID }),
+                      PluginCatalog.matches(plugin, folderPath: folderPath, workingDirectory: workingDirectory),
+                      let view = plugin.views.first(where: { $0.id == request.viewID }) else {
+                    throw ChauffeurError("plugin_missing", "This plugin view is no longer available for the session")
+                }
+                guard view.kind == PluginViewKind.image else {
+                    throw ChauffeurError("plugin_kind_unsupported", "This plugin view is not an image")
+                }
+                return .success(.pluginImage(try await PluginCatalog.fetchImage(view, pluginID: plugin.id)))
             } catch { return .failure(Self.remoteError(error)) }
         case .listWorktreeBranches(let request):
             do {
@@ -216,6 +241,18 @@ public actor RemoteOperationHandlers {
             if let status = await operationStatus(key: request.operationKey) { return .success(.operation(status)) }
             return .failure(RemoteError(code: "unknown_operation", message: "No launch with this operation key was recorded on this Mac."))
         }
+    }
+
+    // MARK: - Plugins
+
+    /// The session's repository main checkout and launch directory, which decide its plugins.
+    private func pluginContext(sessionID: UUID) async throws -> (folderPath: String?, workingDirectory: String) {
+        let view = try await runtime.snapshot().decode(RemoteInventoryBuilder.RuntimeSnapshotView.self)
+        guard let session = view.sessions.first(where: { $0.id == sessionID }) else {
+            throw ChauffeurError("missing_session", "This session no longer exists on the Mac")
+        }
+        let folder = view.store.projects.first { $0.value.id == session.projectID }?.value.folders.first { $0.id == session.folderID }
+        return (folder?.canonicalPath, session.launch.workingDirectory)
     }
 
     // MARK: - Inventory

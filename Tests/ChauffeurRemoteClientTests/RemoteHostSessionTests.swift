@@ -39,6 +39,52 @@ struct RemoteHostSessionTests {
         session.disconnect()
     }
 
+    @Test func pluginViewsAndImagesComeFromTheMac() async throws {
+        let (session, factory) = makeSession()
+        await session.connect()
+        let sessionID = UUID()
+        let list = try await session.sessionPlugins(sessionID: sessionID)
+        let view = try #require(list.views.first)
+        #expect(list.sessionID == sessionID && view.pluginID == "ps5" && view.viewID == "screen")
+        let image = try await session.pluginImage(sessionID: sessionID, view: view)
+        #expect(image.data == Data([0x89, 0x50]) && image.contentType == "image/png")
+        let fetch = try #require(factory.hosts.first?.requests(ofKind: "fetchPluginImage").first)
+        #expect(fetch.operation == .fetchPluginImage(PluginImageRequest(sessionID: sessionID, pluginID: "ps5", viewID: "screen")))
+        session.disconnect()
+    }
+
+    @Test func networkSharingIsReportedToTheMacAndGatesAgentRequests() async throws {
+        let (session, factory) = makeSession()
+        await session.connect()
+        let host = try #require(factory.hosts.first)
+        // Connecting reports the current setting: off.
+        #expect(await eventually { host.requests(ofKind: "setNetworkSharing").count == 1 })
+        #expect(host.requests(ofKind: "setNetworkSharing").first?.operation == .setNetworkSharing(NetworkSharingState(enabled: false, scope: .privateAddresses)))
+
+        let made = LockedRequests()
+        session.performDeviceHTTP = { request, scope in
+            made.append(request, scope)
+            return DeviceHTTPAnswer(requestID: request.id, response: DeviceHTTPResponse(status: 204, url: request.url, headers: [], body: Data()))
+        }
+        // Off: the phone refuses without making the request.
+        let refused = DeviceHTTPRequest(sessionID: UUID(), sessionTitle: "Agent", method: "GET", url: "http://192.168.1.1/")
+        await host.pushEvent(.deviceHTTPRequest(refused))
+        #expect(await eventually { host.requests(ofKind: "answerDeviceRequest").count == 1 })
+        guard case .answerDeviceRequest(let refusal) = host.requests(ofKind: "answerDeviceRequest")[0].operation else { Issue.record("no answer"); return }
+        #expect(refusal.requestID == refused.id && refusal.error?.code == "phone_sharing_off" && made.count == 0)
+
+        session.networkSharing = NetworkSharingSettings(enabled: true, scope: .anyAddress, expiresAt: Date().addingTimeInterval(3600))
+        #expect(await eventually { host.requests(ofKind: "setNetworkSharing").last?.operation == .setNetworkSharing(NetworkSharingState(enabled: true, scope: .anyAddress)) })
+        let allowed = DeviceHTTPRequest(sessionID: UUID(), sessionTitle: "Agent", method: "GET", url: "http://example.com/")
+        await host.pushEvent(.deviceHTTPRequest(allowed))
+        #expect(await eventually { host.requests(ofKind: "answerDeviceRequest").count == 2 })
+        guard case .answerDeviceRequest(let answer) = host.requests(ofKind: "answerDeviceRequest")[1].operation else { Issue.record("no answer"); return }
+        #expect(answer.requestID == allowed.id && answer.response?.status == 204 && made.count == 1 && made.scopes == [.anyAddress])
+        #expect(session.networkLog.map(\.id) == [allowed.id, refused.id])
+        #expect(session.networkLog.first?.status == 204 && session.networkLog.last?.error != nil)
+        session.disconnect()
+    }
+
     @Test func progressUsesSessionIdentityAndRejectsMismatchedResponses() async throws {
         let (session, factory) = makeSession()
         let id = UUID()
@@ -570,4 +616,17 @@ struct RemoteHostSessionLivenessTests {
         #expect(session.connectionState == .connected(FakeHost.hostInfo()))
         #expect(factory.hosts.count == 2)
     }
+}
+
+private final class LockedRequests: @unchecked Sendable {
+    private let lock = NSLock()
+    private var requests: [DeviceHTTPRequest] = []
+    private var seenScopes: [NetworkSharingScope] = []
+
+    func append(_ request: DeviceHTTPRequest, _ scope: NetworkSharingScope) {
+        lock.withLock { requests.append(request); seenScopes.append(scope) }
+    }
+
+    var count: Int { lock.withLock { requests.count } }
+    var scopes: [NetworkSharingScope] { lock.withLock { seenScopes } }
 }

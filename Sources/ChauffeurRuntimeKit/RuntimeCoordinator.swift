@@ -1337,6 +1337,20 @@ public actor RuntimeCoordinator {
             try await store.delete(checkoutNote: note.value.id)
         }
     }
+    /// `chauffeur_phone_http`: an HTTP request made by the iPhone that controls the caller's terminal.
+    private func phoneHTTPTool(caller: Caller, arguments: JSONValue) async throws -> JSONValue {
+        let session = sessions[caller.sessionID]
+        let request = try PhoneHTTPTool.request(arguments: arguments, sessionID: caller.sessionID, sessionTitle: session?.title)
+        // Some MCP transports drop long calls: keep the whole wait inside the caller's limit.
+        let wait = Self.inboxWait(requested: request.timeoutSeconds + PhoneHTTPTool.answerMargin, kind: session?.launch.preset.kind)
+        var bounded = request
+        bounded.timeoutSeconds = max(1, min(request.timeoutSeconds, wait - PhoneHTTPTool.answerMargin))
+        guard let remoteAccess else {
+            throw ChauffeurError("phone_not_connected", "Remote access is not running on this host, so no iPhone is connected")
+        }
+        let response = try await remoteAccess.performDeviceHTTP(bounded, wait: TimeInterval(wait))
+        return try PhoneHTTPTool.result(response, requestID: request.id, maxBytes: arguments["maxBytes"].int ?? PhoneHTTPTool.defaultInlineBytes)
+    }
     private func checkoutNoteTool(caller: Caller, arguments: JSONValue, writing: Bool) async throws -> JSONValue {
         guard let path = arguments["path"].string ?? sessions[caller.sessionID]?.launch.workingDirectory else {
             throw ChauffeurError("missing_checkout", "Pass the path of a checkout in your project")
@@ -2820,6 +2834,7 @@ public actor RuntimeCoordinator {
         case "chauffeur_launch_session": return try await launchSessionTool(caller: caller, arguments: arguments)
         case "chauffeur_remove_worktree": return try await removeWorktreeTool(caller: caller, arguments: arguments)
         case "chauffeur_preview_worktree_removal": return try await previewWorktreeRemovalTool(caller: caller, arguments: arguments)
+        case "chauffeur_phone_http": return try await phoneHTTPTool(caller: caller, arguments: arguments)
         case "chauffeur_get_checkout_note": return try await checkoutNoteTool(caller: caller, arguments: arguments, writing: false)
         case "chauffeur_set_checkout_note": return try await checkoutNoteTool(caller: caller, arguments: arguments, writing: true)
         case "chauffeur_send_message", "chauffeur_reply":

@@ -279,7 +279,7 @@ public final class RemoteSessionController: TerminalEngineAdapterDelegate {
             generation = nil
             lastSequence = nil
             state = .disconnected(message: "Access revoked")
-        case .inventoryChanged, .sessionChanged, .operationUpdated:
+        case .inventoryChanged, .sessionChanged, .operationUpdated, .deviceHTTPRequest:
             break
         }
     }

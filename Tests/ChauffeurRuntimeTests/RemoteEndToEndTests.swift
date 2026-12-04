@@ -169,6 +169,164 @@ struct RemoteEndToEndTests {
         await fixture.teardown()
     }
 
+    /// Plugin files on the Mac offer views to sessions in their repositories; the phone names a view and the Mac
+    /// fetches its URL, which never leaves the Mac.
+    @Test func pluginViewsAreListedAndFetchedByTheMac() async throws {
+        let fixture = try await EndToEndFixture.make(); defer { fixture.cleanup() }
+        let server = try StubHTTPServer { line in
+            line.hasPrefix("GET /snapshot.jpg") ? .init(status: 200, headers: ["Content-Type": "image/jpeg"], body: Data([0xFF, 0xD8, 0xFF]))
+                                                : .init(status: 200, headers: ["Content-Type": "text/html"], body: Data("<html>".utf8))
+        }
+        defer { server.stop() }
+        let plugins = PluginCatalog.folder(root: fixture.root)
+        try FileManager.default.createDirectory(at: plugins, withIntermediateDirectories: true)
+        try Data(#"""
+        {"id":"ps5","title":"PS5","repositories":["\#(fixture.repo.path)"],"views":[
+          {"id":"screen","title":"PS5 Screen","kind":"image","url":"http://127.0.0.1:\#(server.port)/snapshot.jpg","refreshSeconds":3,"hint":"Start the stream server."},
+          {"id":"page","title":"Page","kind":"image","url":"http://127.0.0.1:\#(server.port)/"}]}
+        """#.utf8).write(to: plugins.appendingPathComponent("ps5.json"))
+        try Data(#"{"id":"other","title":"Other","repositories":["/nonexistent"],"views":[{"id":"v","title":"V","kind":"image","url":"http://127.0.0.1/"}]}"#.utf8)
+            .write(to: plugins.appendingPathComponent("other.json"))
+        try Data("{".utf8).write(to: plugins.appendingPathComponent("broken.json"))
+
+        let host = try await fixture.pair()
+        let phone = try await fixture.connectedSession(host)
+        // A session in a new worktree of the repository still gets the repository's plugins.
+        let sessionID = try #require(try await phone.launch(fixture.shellLaunch(key: UUID(), branch: "e2e-plugins")).sessionID)
+        let list = try await phone.sessionPlugins(sessionID: sessionID)
+        #expect(list.views.map(\.id) == ["ps5/screen", "ps5/page"])
+        let screen = try #require(list.views.first)
+        #expect(screen.title == "PS5 Screen" && screen.kind == PluginViewKind.image && screen.refreshSeconds == 3)
+
+        let image = try await phone.pluginImage(sessionID: sessionID, view: screen)
+        #expect(image.data == Data([0xFF, 0xD8, 0xFF]) && image.contentType == "image/jpeg")
+        #expect(server.requests == ["GET /snapshot.jpg HTTP/1.1"])
+
+        // Not an image, a view the session's plugins don't name, and a server that is gone.
+        await #expect(throws: RemoteClientError.self) { _ = try await phone.pluginImage(sessionID: sessionID, view: list.views[1]) }
+        var forged = screen; forged.pluginID = "other"; forged.viewID = "v"
+        await #expect(throws: RemoteClientError.self) { _ = try await phone.pluginImage(sessionID: sessionID, view: forged) }
+        server.stop()
+        do {
+            _ = try await phone.pluginImage(sessionID: sessionID, view: screen)
+            Issue.record("fetched from a stopped server")
+        } catch let error as RemoteClientError {
+            #expect(error.userMessage.contains("Start the stream server."), "\(error.userMessage)")
+        }
+        phone.disconnect()
+        await fixture.teardown()
+    }
+
+    /// An agent's `chauffeur_phone_http` goes to the phone that controls its terminal, only while that phone
+    /// shares its network, and fails at once with the reason otherwise.
+    @Test func agentRequestsGoThroughThePhoneThatControlsTheSession() async throws {
+        let fixture = try await EndToEndFixture.make(); defer { fixture.cleanup() }
+        await fixture.runtime.attachRemoteAccess(fixture.service)
+        let host = try await fixture.pair()
+        let phone = try await fixture.connectedSession(host)
+        let sessionID = try #require(try await phone.launch(fixture.shellLaunch(key: UUID(), branch: "e2e-phone-http")).sessionID)
+        let token = try await fixture.runtime.ledger.issueGrant(sessionID: sessionID)
+        func call(_ arguments: [String: JSONValue]) async throws -> JSONValue {
+            try await fixture.runtime.callTool(token: token, name: "chauffeur_phone_http", arguments: .object(arguments))
+        }
+        func failureCode(_ arguments: [String: JSONValue]) async -> String? {
+            do { _ = try await call(arguments); return nil } catch let error as ChauffeurError { return error.code } catch { return "\(error)" }
+        }
+        let status: [String: JSONValue] = ["url": .string("http://192.168.1.20/status")]
+        #expect(await failureCode(status) == "phone_not_connected")
+
+        let terminal = try phone.makeTerminal(sessionID: sessionID, adapter: FakeTerminalEngineAdapter())
+        await terminal.attach(takeControl: false)
+        guard case .attached = terminal.state else { Issue.record("attach failed: \(terminal.state)"); return }
+        #expect(await failureCode(status) == "phone_sharing_off")
+
+        let made = PhoneRequests()
+        phone.performDeviceHTTP = { request, scope in
+            await made.append(request)
+            if request.url.hasSuffix("/blocked") { return DeviceHTTPAnswer(requestID: request.id, error: RemoteError(code: "blocked_by_scope", message: "Not private")) }
+            let png = request.url.hasSuffix(".png")
+            return DeviceHTTPAnswer(requestID: request.id, response: DeviceHTTPResponse(
+                status: 200, url: request.url, headers: [HTTPHeaderField(name: "Content-Type", value: png ? "image/png" : "application/json")],
+                body: png ? Data([0x89, 0x50, 0x4E]) : Data(#"{"ok":true}"#.utf8)))
+        }
+        phone.networkSharing = NetworkSharingSettings(enabled: true, scope: .privateAddresses)
+        try await eventually { await failureCode(status) != "phone_sharing_off" }
+
+        let result = try await call(["url": .string("http://192.168.1.20/api"), "method": .string("post"), "headers": .array([.string("X-Key: 1")]), "body": .string("ping")])
+        #expect(result["status"] == .number(200) && result["body"] == .string(#"{"ok":true}"#))
+        let sent = try #require(await made.last)
+        #expect(sent.method == "POST" && sent.headers == [HTTPHeaderField(name: "X-Key", value: "1")] && sent.body == Data("ping".utf8))
+        #expect(sent.sessionID == sessionID && sent.sessionTitle == "Shell · e2e-phone-http")
+        #expect(phone.networkLog.first?.id == sent.id && phone.networkLog.first?.status == 200)
+
+        let binary = try await call(["url": .string("http://192.168.1.20/shot.png")])
+        let path = try #require(binary["bodyPath"].string)
+        #expect(try Data(contentsOf: URL(fileURLWithPath: path)) == Data([0x89, 0x50, 0x4E]))
+        #expect(await failureCode(["url": .string("http://192.168.1.20/blocked")]) == "blocked_by_scope")
+
+        // The largest answer the phone sends still fits one frame of the real connection.
+        phone.performDeviceHTTP = { request, _ in
+            DeviceHTTPAnswer(requestID: request.id, response: DeviceHTTPResponse(
+                status: 200, url: request.url, headers: [HTTPHeaderField(name: "Content-Type", value: "application/octet-stream")],
+                body: Data(repeating: 0xA5, count: DeviceHTTPResponse.maxBodyBytes), truncated: true))
+        }
+        let big = try await call(["url": .string("http://192.168.1.20/big")])
+        #expect(big["byteCount"] == .number(Double(DeviceHTTPResponse.maxBodyBytes)) && big["truncated"] == .bool(true))
+        #expect(try Data(contentsOf: URL(fileURLWithPath: try #require(big["bodyPath"].string))).count == DeviceHTTPResponse.maxBodyBytes)
+
+        // Another device taking control of the terminal ends the phone's part, until the phone takes it back. The
+        // device in control now is the one that counts, and it doesn't share its network.
+        let other = try await fixture.connectedSession(host)
+        let otherTerminal = try other.makeTerminal(sessionID: sessionID, adapter: FakeTerminalEngineAdapter())
+        await otherTerminal.attach(takeControl: true)
+        try await eventually { if case .controlLost = terminal.state { return true } else { return false } }
+        let before = await made.count
+        try await eventually { await failureCode(status) == "phone_sharing_off" }
+        #expect(await made.count == before)
+        await terminal.takeControl()
+        try await eventually { await fixture.service.canMakeDeviceHTTP(sessionID: sessionID) }
+
+        // Leaving the session's terminal ends it too.
+        await terminal.detach()
+        try await eventually { await failureCode(status) == "phone_not_connected" }
+        phone.disconnect(); other.disconnect()
+        await fixture.teardown()
+    }
+
+    @Test func aPendingPhoneRequestFailsWhenThePhoneGoesOffline() async throws {
+        let fixture = try await EndToEndFixture.make(); defer { fixture.cleanup() }
+        await fixture.runtime.attachRemoteAccess(fixture.service)
+        let host = try await fixture.pair()
+        let phone = try await fixture.connectedSession(host)
+        let sessionID = try #require(try await phone.launch(fixture.shellLaunch(key: UUID(), branch: "e2e-phone-offline")).sessionID)
+        let token = try await fixture.runtime.ledger.issueGrant(sessionID: sessionID)
+        let terminal = try phone.makeTerminal(sessionID: sessionID, adapter: FakeTerminalEngineAdapter())
+        await terminal.attach(takeControl: false)
+        let made = PhoneRequests()
+        phone.performDeviceHTTP = { request, _ in
+            await made.append(request)
+            try? await Task.sleep(for: .seconds(30))
+            return DeviceHTTPAnswer(requestID: request.id, error: RemoteError(code: "timeout", message: "late"))
+        }
+        phone.networkSharing = NetworkSharingSettings(enabled: true)
+        let runtime = fixture.runtime
+        try await eventually {
+            await fixture.service.canMakeDeviceHTTP(sessionID: sessionID)
+        }
+        let call = Task {
+            try await runtime.callTool(token: token, name: "chauffeur_phone_http", arguments: .object(["url": .string("http://10.0.0.5/slow")]))
+        }
+        try await eventually { await made.count == 1 }
+        phone.disconnect()
+        do {
+            _ = try await call.value
+            Issue.record("the call succeeded without a phone")
+        } catch let error as ChauffeurError {
+            #expect(error.code == "phone_offline")
+        }
+        await fixture.teardown()
+    }
+
     @Test func unauthorizedAndRevoked() async throws {
         let fixture = try await EndToEndFixture.make(); defer { fixture.cleanup() }
         // A made-up device on the right key is refused at hello.
@@ -501,4 +659,74 @@ private final class DroppingTransport: ChauffeurRemoteClient.RemoteTransport, @u
     func start() { inner.start() }
     func send(_ data: Data) async throws { try await inner.send(data) }
     func cancel() { inner.cancel() }
+}
+
+private actor PhoneRequests {
+    private(set) var requests: [DeviceHTTPRequest] = []
+    func append(_ request: DeviceHTTPRequest) { requests.append(request) }
+    var last: DeviceHTTPRequest? { requests.last }
+    var count: Int { requests.count }
+}
+
+/// A one-request-per-connection HTTP server on 127.0.0.1 standing in for a plugin's service.
+private final class StubHTTPServer: @unchecked Sendable {
+    struct Reply {
+        var status: Int
+        var headers: [String: String] = [:]
+        var body = Data()
+    }
+
+    let port: Int
+    private let socketFD: Int32
+    private let lock = NSLock()
+    private var requestLines: [String] = []
+    private var stopped = false
+
+    var requests: [String] { lock.withLock { requestLines } }
+
+    init(respond: @escaping @Sendable (String) -> Reply) throws {
+        let fd = socket(AF_INET, SOCK_STREAM, 0)
+        var yes: Int32 = 1
+        setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, socklen_t(MemoryLayout<Int32>.size))
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        let bound = withUnsafePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) } }
+        guard bound == 0, listen(fd, 16) == 0 else { close(fd); throw POSIXError(.EADDRINUSE) }
+        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &address) { $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { getsockname(fd, $0, &length) } }
+        port = Int(UInt16(bigEndian: address.sin_port))
+        socketFD = fd
+        Thread.detachNewThread { [weak self] in
+            while true {
+                let client = accept(fd, nil, nil)
+                guard client >= 0 else { return }
+                var buffer = [UInt8](repeating: 0, count: 65_536)
+                let count = recv(client, &buffer, buffer.count, 0)
+                let line = (count > 0 ? String(decoding: buffer[0..<count], as: UTF8.self) : "").components(separatedBy: "\r\n").first ?? ""
+                self?.lock.withLock { self?.requestLines.append(line) }
+                let reply = respond(line)
+                var head = "HTTP/1.1 \(reply.status) Stub\r\nContent-Length: \(reply.body.count)\r\nConnection: close\r\n"
+                for (name, value) in reply.headers { head += "\(name): \(value)\r\n" }
+                let data = Data((head + "\r\n").utf8) + reply.body
+                data.withUnsafeBytes { raw in
+                    var offset = 0
+                    while offset < raw.count {
+                        let sent = send(client, raw.baseAddress! + offset, raw.count - offset, 0)
+                        if sent <= 0 { break }
+                        offset += sent
+                    }
+                }
+                close(client)
+            }
+        }
+    }
+
+    func stop() {
+        guard lock.withLock({ () -> Bool in defer { stopped = true }; return !stopped }) else { return }
+        shutdown(socketFD, SHUT_RDWR)
+        close(socketFD)
+    }
+
+    deinit { stop() }
 }

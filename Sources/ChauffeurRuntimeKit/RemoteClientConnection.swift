@@ -20,6 +20,10 @@ actor RemoteClientConnection: RemoteConnectionHandle {
     private var clientCapabilities: [String] = []
     /// sessionID → generation of the attachment this connection controls.
     private var attachments: [UUID: AttachmentGeneration] = [:]
+    /// sessionID → when this connection took control of it, to prefer the latest phone.
+    private var attachedAt: [UUID: Date] = [:]
+    /// The phone's network sharing setting, as it last reported it.
+    private var networkSharing: NetworkSharingState?
     private var sinks: [AttachmentGeneration: RemoteFrameSink] = [:]
     /// Generations whose loss was already reported; later input is dropped silently.
     private var endedGenerations = Set<AttachmentGeneration>()
@@ -68,6 +72,7 @@ actor RemoteClientConnection: RemoteConnectionHandle {
         transport.cancel()
         let owned = attachments
         attachments = [:]
+        attachedAt = [:]
         sinks = [:]
         for (sessionID, generation) in owned {
             await runtime.terminals.detach(sessionID: sessionID, generation: generation)
@@ -78,6 +83,15 @@ actor RemoteClientConnection: RemoteConnectionHandle {
     /// remove its own worktree.
     func asksAboutWorktreeRemoval(sessionID: UUID) -> Bool {
         !closed && deviceID != nil && attachments[sessionID] != nil && clientCapabilities.contains(RemoteProtocol.worktreeRemovalPrompt)
+    }
+
+    /// Whether this phone can make an HTTP request for the session's agent: it must control the
+    /// session's terminal, answer `deviceHTTPRequest` events and have network sharing on.
+    func deviceHTTPAvailability(sessionID: UUID) -> DeviceHTTPAvailability {
+        guard !closed, deviceID != nil, let since = attachedAt[sessionID], attachments[sessionID] != nil else { return .notControlling }
+        guard clientCapabilities.contains(RemoteProtocol.deviceHTTP) else { return .unsupported }
+        guard networkSharing?.enabled == true else { return .sharingOff }
+        return .available(since: since)
     }
 
     /// Tells the peer its device was unpaired, then closes.
@@ -166,9 +180,16 @@ actor RemoteClientConnection: RemoteConnectionHandle {
             result = await self.resize(resize)
         case .detachTerminal(let detach):
             result = await self.detach(detach)
+        case .setNetworkSharing(let state):
+            networkSharing = state
+            result = .success(.ack)
+        case .answerDeviceRequest(let answer):
+            await service.receiveDeviceHTTPAnswer(answer, connectionID: id)
+            result = .success(.ack)
         case .listInventory, .listWorktreeBranches, .getSessionProgress, .previewWorktreeDestination, .launch, .getOperationStatus,
              .getKeepAwake, .setKeepAwakeSettings, .setKeepAwakeTimer, .uploadFileChunk, .resolveTicket, .createGroup, .stopSession, .resumeSession, .renameSession,
-             .listSessionDocuments, .readDocument, .readDocumentChunk, .getSuspendPlan, .suspendProject, .restoreProject, .answerWorktreeRemoval:
+             .listSessionDocuments, .readDocument, .readDocumentChunk, .getSuspendPlan, .suspendProject, .restoreProject, .answerWorktreeRemoval,
+             .listSessionPlugins, .fetchPluginImage:
             result = await dispatcher.handle(request.operation, deviceID: deviceID)
         }
         let capabilities = clientCapabilities
@@ -206,12 +227,13 @@ actor RemoteClientConnection: RemoteConnectionHandle {
             return
         }
         attachments[request.sessionID] = generation
+        attachedAt[request.sessionID] = Date()
         sinks[generation] = sink
         defer { sink.releaseOutput(generation: generation) }
         do {
             try await send(response: RemoteResponse(id: requestID, result: .attachment(AttachmentInfo(generation: generation, sessionID: request.sessionID, cols: request.cols, rows: request.rows))))
         } catch {
-            if attachments[request.sessionID] == generation { attachments.removeValue(forKey: request.sessionID) }
+            if attachments[request.sessionID] == generation { attachments.removeValue(forKey: request.sessionID); attachedAt.removeValue(forKey: request.sessionID) }
             sinks.removeValue(forKey: generation)
             await runtime.terminals.detach(sessionID: request.sessionID, generation: generation)
         }
@@ -234,6 +256,7 @@ actor RemoteClientConnection: RemoteConnectionHandle {
     private func detach(_ request: DetachTerminalRequest) async -> Result<RemoteResult, RemoteError> {
         if let sessionID = sessionID(for: request.generation) {
             attachments.removeValue(forKey: sessionID)
+            attachedAt.removeValue(forKey: sessionID)
             sinks.removeValue(forKey: request.generation)
             await runtime.terminals.detach(sessionID: sessionID, generation: request.generation)
         }
@@ -246,7 +269,7 @@ actor RemoteClientConnection: RemoteConnectionHandle {
             try await runtime.terminals.input(sessionID: sessionID, generation: payload.generation, bytes: payload.bytes)
         } catch {
             endedGenerations.insert(payload.generation)
-            if attachments[sessionID] == payload.generation { attachments.removeValue(forKey: sessionID) }
+            if attachments[sessionID] == payload.generation { attachments.removeValue(forKey: sessionID); attachedAt.removeValue(forKey: sessionID) }
             sinks.removeValue(forKey: payload.generation)
             let message = (error as? ChauffeurError)?.message ?? "Terminal input was rejected"
             await sendEvent(.attachmentEnded(generation: payload.generation, reason: .revoked, message: message))
@@ -257,12 +280,20 @@ actor RemoteClientConnection: RemoteConnectionHandle {
     private func sinkClosed(_ generation: AttachmentGeneration) {
         sinks.removeValue(forKey: generation)
         endedGenerations.insert(generation)
-        if let sessionID = sessionID(for: generation) { attachments.removeValue(forKey: sessionID) }
+        if let sessionID = sessionID(for: generation) { attachments.removeValue(forKey: sessionID); attachedAt.removeValue(forKey: sessionID) }
     }
 
     private func sessionID(for generation: AttachmentGeneration) -> UUID? {
         attachments.first { $0.value == generation }?.key
     }
+}
+
+/// Why a phone can or cannot make an HTTP request for a session's agent, best reason first.
+enum DeviceHTTPAvailability: Equatable {
+    case notControlling
+    case unsupported
+    case sharingOff
+    case available(since: Date)
 }
 
 enum RemoteProtocolViolation: Error {

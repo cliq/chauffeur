@@ -11,6 +11,7 @@
 ```sh
 sudo apt-get install libssl-dev libsqlite3-dev tmux git python3
 # Swift 6.2 or later, for example through swiftly (https://www.swift.org/install/linux/).
+# Plugin views fetch over HTTP with FoundationNetworking, which loads libcurl (libcurl4, part of Swift's own dependencies).
 Scripts/linux/install.sh      # release build, ~/.local/lib/chauffeur, systemd user service
 Scripts/linux/pair.sh         # turns on remote access and prints a pairing code
 ```

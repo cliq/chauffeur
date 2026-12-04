@@ -194,6 +194,60 @@ capability `documents.chunks.v1`); a file rewritten mid-download restarts the
 download, and the phone decodes at most 4096 pixels on the long side. SVG is text
 and opens in the reader's Source view.
 
+**Plugin views**: a JSON file in the Mac's `plugins` folder (`~/Library/Application
+Support/Chauffeur/plugins/`, `Chauffeur Debug` for Debug builds) can give the
+sessions of chosen repositories extra views, such as the screen of a device the
+Mac captures. Each view appears in the terminal's **More** menu. The phone names
+the view and the Mac fetches its URL, so URLs never reach the phone and the
+phone cannot ask the Mac to fetch anything else. Only `image` views exist so
+far: the phone shows the latest image with **Refresh**, and **Auto-refresh** (off
+by default, remembered per view) fetches again every `refreshSeconds`. Images
+are limited to 2.5 MiB, and the Mac re-reads the folder on every request, so
+edits apply at once. A file that does not parse is skipped and logged. Example:
+
+```json
+{
+  "id": "ps5",
+  "title": "PS5",
+  "repositories": ["~/Documents/Projetos/Personal/ps5/ps5-mcp"],
+  "views": [
+    {
+      "id": "screen",
+      "title": "PS5 Screen",
+      "kind": "image",
+      "url": "http://127.0.0.1:8090/snapshot.jpg",
+      "refreshSeconds": 3,
+      "hint": "Start the stream server: PS5MCP_STREAM_PORT=8090 on the MCP server, or `uv run ps5mcp stream`."
+    }
+  ]
+}
+```
+
+`repositories` lists main checkouts; sessions in their worktrees match too, and
+leaving it out offers the plugin to every session. `hint` is added to fetch
+errors. Capability `plugins.v1` (operations `listSessionPlugins` and
+`fetchPluginImage`).
+
+**Network sharing**: **Settings → Network Sharing → Share Network with Agents**
+lets agents on the Mac make HTTP requests through the phone, on whatever network
+the phone is on, with the `chauffeur_phone_http` tool. It is off by default and
+turns itself off after 1 or 4 hours, or when the app quits. **Addresses** limits
+requests to private and link-local addresses (`.local` names, and names that
+resolve only to such addresses) or allows any address. Only a session whose
+terminal the phone controls can use it: screens pushed over the terminal keep
+that, while going to the background, switching sessions, **Close**, or the Mac
+taking control end it. The terminal shows an orange antenna while its agent can
+use the phone's network; tap it, or **Recent Requests** in Settings, for the
+last 50 requests. The tool fails at once, saying why, when no phone qualifies;
+the phone checks the address again on every redirect. Responses are capped at
+2.5 MiB. The agent gets a UTF-8 body of up to 32 KiB (its `maxBytes`) inline,
+and a larger or binary body as a file in the Mac user's temporary folder,
+deleted after a day. With a full-tunnel VPN, the phone's network must still be
+reachable (for a Tailscale exit node, turn on *Allow LAN access*). Capability
+`device.http.v1`: the Mac sends `deviceHTTPRequest` events only to phones that
+list it, and the phone answers with `answerDeviceRequest` and reports its
+setting with `setNetworkSharing`.
+
 On disconnect (Wi-Fi loss, backgrounding, or the Mac becoming unreachable),
 terminal input is disabled and the screen shows the last known state as not
 live. Reconnecting reattaches to the same process and refreshes the current
@@ -251,7 +305,7 @@ Remote access never exposes the local Unix-socket IPC interface or an
 unauthenticated shell to the network. It's a separate, authenticated listener
 with an explicit operation allowlist (inventory, worktree preview, launch,
 operation status, terminal attach/resize/detach, session document list,
-read and chunked read); remote clients cannot dispatch arbitrary local IPC methods.
+read and chunked read, plugin views, network sharing); remote clients cannot dispatch arbitrary local IPC methods.
 
 **Document reads are not path-contained.** `readDocument` (capability
 `documents.v1`) reads any regular file the Mac user can read, not only files
@@ -262,6 +316,16 @@ and small enough that the encoded result fits the 4 MiB frame. `readDocumentChun
 (capability `documents.chunks.v1`) has the same reach for any regular file up to
 50 MiB, in 1 MiB pieces, without the UTF-8 requirement. Treat pairing a
 phone as granting read access to everything your Mac account can read.
+
+**Network sharing turns the phone into a proxy for agents.** While it is on, an
+agent in a session the phone controls can reach whatever the phone can reach on
+its current network, including routers and other devices without their own
+authentication, and with **Any Address** the internet. The phone enforces the
+address scope itself, before sending and on every redirect, and keeps no
+cookies, cache or stored credentials for these requests. `allowInsecureTLS`
+skips certificate checks only for private addresses. The iPhone app allows
+plain `http://` everywhere (`NSAllowsArbitraryLoads`), which App Store review
+would question.
 
 The main listener rate-limits connections: 8 concurrent connections, 5 failed
 `hello` attempts per source address per minute, and a 10-second handshake

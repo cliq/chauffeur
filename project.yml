@@ -138,6 +138,11 @@ targets:
             CFBundleURLSchemes: ["$(CHAUFFEUR_URL_SCHEME)"]
         # Offers the open session to a nearby Mac; must match the Mac app's type exactly.
         NSUserActivityTypes: ["$(APP_BUNDLE_ID)$(CHAUFFEUR_BUNDLE_SUFFIX).session"]
+        # Agents' requests through the phone (Settings → Network Sharing) may use plain http, to devices
+        # on the LAN or, with Any Address, the internet. Not for App Store builds. Adding NSAllowsLocalNetworking
+        # or another specific key would make iOS ignore this one.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
     settings:
       base:
         PRODUCT_NAME: Chauffeur

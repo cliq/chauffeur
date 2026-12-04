@@ -65,6 +65,10 @@ struct RootView: View {
                         } else {
                             DocumentReaderView(model: model, sessionID: sessionID, path: path)
                         }
+                    case .pluginView(let sessionID, let view):
+                        PluginImageView(model: model, sessionID: sessionID, view: view)
+                    case .networkLog:
+                        NetworkLogView(model: model)
                     case .newSession:
                         ProjectPickerView(model: model)
                     case .repository(let projectID):

@@ -172,6 +172,31 @@ public final class RemoteHostSession {
         return host.capabilities.contains(RemoteProtocol.worktreeRemovalPrompt)
     }
 
+    public var isPluginsSupported: Bool {
+        guard case .connected(let host) = connectionState else { return false }
+        return host.capabilities.contains(RemoteProtocol.plugins)
+    }
+
+    public var isDeviceHTTPSupported: Bool {
+        guard case .connected(let host) = connectionState else { return false }
+        return host.capabilities.contains(RemoteProtocol.deviceHTTP)
+    }
+
+    /// Whether agents on this Mac may make HTTP requests through the phone. Changes are sent to the Mac.
+    public var networkSharing = NetworkSharingSettings() {
+        didSet {
+            guard networkSharing != oldValue else { return }
+            Task { await sendNetworkSharing() }
+        }
+    }
+    /// The latest agent requests this phone handled for this Mac, newest first.
+    public private(set) var networkLog: [NetworkRequestLogEntry] = []
+    public static let networkLogLimit = 50
+    /// Makes an agent's request; replaced in tests.
+    @ObservationIgnored public var performDeviceHTTP: @Sendable (DeviceHTTPRequest, NetworkSharingScope) async -> DeviceHTTPAnswer = {
+        await DeviceHTTPExecutor.perform($0, scope: $1)
+    }
+
     @ObservationIgnored private let journal: any PendingOperationJournal
     @ObservationIgnored private let clientName: String
     @ObservationIgnored private let clientVersion: String
@@ -233,6 +258,7 @@ public final class RemoteHostSession {
             let info = try await connection.connect(hello: hello)
             connectionState = .connected(info)
             await observe(connection)
+            await sendNetworkSharing()
             await reconcilePendingOperations()
             await refreshInventory()
         } catch let error as RemoteClientError {
@@ -345,6 +371,30 @@ public final class RemoteHostSession {
             throw RemoteClientError.invalidResponse("The Mac returned progress for a different session.")
         }
         return panel
+    }
+
+    public func sessionPlugins(sessionID: UUID) async throws -> SessionPluginList {
+        guard case .connected(let host) = connectionState, let connection else { throw RemoteClientError.disconnected }
+        guard host.capabilities.contains(RemoteProtocol.plugins) else {
+            throw RemoteClientError.invalidResponse("Update Chauffeur on your Mac to use plugins on this device.")
+        }
+        let result = try await connection.request(.listSessionPlugins(SessionPluginsRequest(sessionID: sessionID)))
+        guard case .sessionPlugins(let list) = result, list.sessionID == sessionID else {
+            throw RemoteClientError.invalidResponse("The Mac returned plugins for a different session.")
+        }
+        return list
+    }
+
+    public func pluginImage(sessionID: UUID, view: PluginViewSummary) async throws -> PluginImage {
+        guard case .connected(let host) = connectionState, let connection else { throw RemoteClientError.disconnected }
+        guard host.capabilities.contains(RemoteProtocol.plugins) else {
+            throw RemoteClientError.invalidResponse("Update Chauffeur on your Mac to use plugins on this device.")
+        }
+        let result = try await connection.request(.fetchPluginImage(PluginImageRequest(sessionID: sessionID, pluginID: view.pluginID, viewID: view.viewID)))
+        guard case .pluginImage(let image) = result, image.pluginID == view.pluginID, image.viewID == view.viewID else {
+            throw RemoteClientError.invalidResponse("The Mac returned a different plugin view.")
+        }
+        return image
     }
 
     public func sessionDocuments(sessionID: UUID) async throws -> SessionDocumentList {
@@ -670,7 +720,37 @@ public final class RemoteHostSession {
             connectionState = .unavailable(message: RemoteClientError.unauthorized("Access revoked").userMessage)
         case .attachmentEnded:
             break
+        case .deviceHTTPRequest(let request):
+            Task { await self.answer(request) }
         }
+    }
+
+    // MARK: Network sharing
+
+    private func sendNetworkSharing() async {
+        guard isDeviceHTTPSupported, let connection else { return }
+        _ = try? await connection.request(.setNetworkSharing(networkSharing.state()))
+    }
+
+    /// Makes an agent's request within the sharing setting and sends the Mac the answer.
+    private func answer(_ request: DeviceHTTPRequest) async {
+        guard let connection else { return }
+        let started = Date()
+        let settings = networkSharing
+        let answer: DeviceHTTPAnswer
+        if settings.isActive(at: started) {
+            answer = await performDeviceHTTP(request, settings.scope)
+        } else {
+            answer = DeviceHTTPAnswer(requestID: request.id, error: RemoteError(code: "phone_sharing_off", message: "Network sharing is off on the iPhone. Ask the user to turn on Share Network with Agents in the iPhone app's Settings"))
+            // An expired setting may not have reached the Mac yet.
+            await sendNetworkSharing()
+        }
+        let entry = NetworkRequestLogEntry(id: request.id, date: started, sessionTitle: request.sessionTitle, method: request.method, url: request.url,
+                                           status: answer.response?.status, error: answer.error?.message, duration: Date().timeIntervalSince(started))
+        networkLog.insert(entry, at: 0)
+        if networkLog.count > Self.networkLogLimit { networkLog.removeLast(networkLog.count - Self.networkLogLimit) }
+        // A full answer is a few megabytes, which can take a while over a VPN; the Mac only needs it to arrive.
+        _ = try? await connection.request(.answerDeviceRequest(answer), timeout: .seconds(60))
     }
 
     private func handleConnectionState(_ state: RemoteConnection.State, of connection: RemoteConnection) {

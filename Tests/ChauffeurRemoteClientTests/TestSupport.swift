@@ -226,8 +226,15 @@ final class FakeHost: @unchecked Sendable {
             return RemoteResponse(id: request.id, result: .document(content))
         case .readDocumentChunk(let read):
             return RemoteResponse(id: request.id, result: .documentChunk(imageChunk(read, version: "v1")))
-        case .terminalResize, .detachTerminal, .stopSession, .resumeSession, .renameSession, .suspendProject, .answerWorktreeRemoval:
+        case .terminalResize, .detachTerminal, .stopSession, .resumeSession, .renameSession, .suspendProject, .answerWorktreeRemoval,
+             .setNetworkSharing, .answerDeviceRequest:
             return RemoteResponse(id: request.id, result: .ack)
+        case .listSessionPlugins(let list):
+            let view = PluginViewSummary(pluginID: "ps5", viewID: "screen", pluginTitle: "PS5", title: "PS5 Screen", kind: PluginViewKind.image, refreshSeconds: 3)
+            return RemoteResponse(id: request.id, result: .sessionPlugins(SessionPluginList(sessionID: list.sessionID, views: [view])))
+        case .fetchPluginImage(let fetch):
+            return RemoteResponse(id: request.id, result: .pluginImage(PluginImage(pluginID: fetch.pluginID, viewID: fetch.viewID, contentType: "image/png",
+                                                                                   fetchedAt: Date(timeIntervalSince1970: 1_000), data: Data([0x89, 0x50]))))
         case .getSuspendPlan(let plan):
             let agent = RemoteSuspendPlan.Agent(sessionID: UUID(), title: "Agent", kind: .claude, conversationRecorded: true, activity: .working)
             return RemoteResponse(id: request.id, result: .suspendPlan(RemoteSuspendPlan(projectID: plan.projectID, agents: [agent])))

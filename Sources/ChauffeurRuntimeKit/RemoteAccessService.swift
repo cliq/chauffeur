@@ -41,6 +41,13 @@ public actor RemoteAccessService {
     private var pairing: PairingState?
     private var lastSeenPersisted = Date.distantPast
     private var lastSeenDirty = false
+    /// Agent HTTP requests sent to a phone and not yet answered, by request ID.
+    private var pendingDeviceRequests: [UUID: PendingDeviceRequest] = [:]
+
+    private struct PendingDeviceRequest {
+        let connectionID: UUID
+        let continuation: CheckedContinuation<DeviceHTTPResponse, any Error>
+    }
 
     private struct PairingState {
         let code: PairingCode
@@ -279,6 +286,80 @@ public actor RemoteAccessService {
         connections.removeValue(forKey: id)
         connectionTasks.removeValue(forKey: id)
         connectionDevices.removeValue(forKey: id)
+        for (requestID, pending) in pendingDeviceRequests where pending.connectionID == id {
+            finishDeviceRequest(requestID, .failure(ChauffeurError("phone_offline", "The iPhone went offline before it answered. The request may or may not have reached its destination")))
+        }
+    }
+
+    // MARK: Phone network bridge
+
+    /// Sends an agent's HTTP request to the phone that controls the session's terminal and waits up to
+    /// `wait` seconds for its answer. Fails at once, saying why, when no such phone can make it.
+    func performDeviceHTTP(_ request: DeviceHTTPRequest, wait: TimeInterval) async throws -> DeviceHTTPResponse {
+        let (chosen, best) = await devicePhone(for: request.sessionID)
+        guard let connection = chosen else {
+            switch best {
+            case .sharingOff:
+                throw ChauffeurError("phone_sharing_off", "The iPhone controlling this session has network sharing off. Ask the user to turn on Share Network with Agents in the iPhone app's Settings")
+            case .unsupported:
+                throw ChauffeurError("phone_unsupported", "The iPhone controlling this session runs a Chauffeur version that cannot make network requests. Update the iPhone app")
+            case .notControlling, .available:
+                throw ChauffeurError("phone_not_connected", "No iPhone controls this session's terminal. The user must open this session in the Chauffeur iPhone app and keep it in the foreground")
+            }
+        }
+        let requestID = request.id
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<DeviceHTTPResponse, any Error>) in
+                pendingDeviceRequests[requestID] = PendingDeviceRequest(connectionID: connection.id, continuation: continuation)
+                Task { await connection.sendEvent(.deviceHTTPRequest(request)) }
+                Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(wait))
+                    await self?.finishDeviceRequest(requestID, .failure(ChauffeurError("phone_timeout", "The iPhone did not answer in \(Int(wait)) seconds")))
+                }
+            }
+        } onCancel: {
+            Task { [weak self] in await self?.finishDeviceRequest(requestID, .failure(CancellationError())) }
+        }
+    }
+
+    /// Whether a phone can make HTTP requests for the session's agent right now.
+    func canMakeDeviceHTTP(sessionID: UUID) async -> Bool {
+        await devicePhone(for: sessionID).connection != nil
+    }
+
+    /// The phone that most recently took control of the session and shares its network, or the best reason there is none.
+    private func devicePhone(for sessionID: UUID) async -> (connection: RemoteClientConnection?, reason: DeviceHTTPAvailability) {
+        var chosen: (connection: RemoteClientConnection, since: Date)?
+        var best = DeviceHTTPAvailability.notControlling
+        for (id, connection) in connections where connectionDevices[id] != nil {
+            switch await connection.deviceHTTPAvailability(sessionID: sessionID) {
+            case .available(let since):
+                if chosen.map({ since > $0.since }) ?? true { chosen = (connection, since) }
+            case .sharingOff:
+                best = .sharingOff
+            case .unsupported:
+                if best == .notControlling { best = .unsupported }
+            case .notControlling:
+                break
+            }
+        }
+        return (chosen?.connection, chosen.map { .available(since: $0.since) } ?? best)
+    }
+
+    /// The phone's answer. Only the connection the request went to may answer it; anything else is dropped.
+    func receiveDeviceHTTPAnswer(_ answer: DeviceHTTPAnswer, connectionID: UUID) {
+        guard pendingDeviceRequests[answer.requestID]?.connectionID == connectionID else { return }
+        if let response = answer.response {
+            finishDeviceRequest(answer.requestID, .success(response))
+        } else {
+            let error = answer.error ?? RemoteError(code: "phone_failed", message: "The iPhone did not return a response")
+            finishDeviceRequest(answer.requestID, .failure(ChauffeurError(error.code, error.message)))
+        }
+    }
+
+    private func finishDeviceRequest(_ id: UUID, _ result: Result<DeviceHTTPResponse, any Error>) {
+        guard let pending = pendingDeviceRequests.removeValue(forKey: id) else { return }
+        pending.continuation.resume(with: result)
     }
 
     /// Verifies a hello against the paired devices. Failures count towards the

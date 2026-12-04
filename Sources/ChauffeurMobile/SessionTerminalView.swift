@@ -70,6 +70,16 @@ struct SessionTerminalView: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            if let sessionID = model.selectedTab, model.sharesNetwork(with: sessionID) {
+                ToolbarItem(placement: .topBarTrailing) {
+                    // Agents in this session can make requests through the phone; the log shows which.
+                    Button("Network Sharing", systemImage: "antenna.radiowaves.left.and.right") {
+                        model.path.append(.networkLog)
+                    }
+                    .tint(.orange)
+                    .accessibilityIdentifier("terminal-network-sharing")
+                }
+            }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu("More", systemImage: "ellipsis.circle") {
                     Button("Take control here", systemImage: "hand.raised") {
@@ -86,6 +96,16 @@ struct SessionTerminalView: View {
                                 model.path.append(.documents(sessionID: sessionID))
                             }
                             .accessibilityIdentifier("terminal-documents")
+                        }
+                        if let views = model.pluginViews[sessionID], !views.isEmpty, model.pluginsAreSupported {
+                            Section {
+                                ForEach(views) { view in
+                                    Button(view.title, systemImage: "puzzlepiece.extension") {
+                                        model.path.append(.pluginView(sessionID: sessionID, view: view))
+                                    }
+                                    .accessibilityIdentifier("terminal-plugin-\(view.id)")
+                                }
+                            }
                         }
                         if model.sessionRenameIsSupported, let session = model.session(sessionID) {
                             Button("Rename…", systemImage: "pencil") { renaming = session }
@@ -114,6 +134,10 @@ struct SessionTerminalView: View {
         }
         .task(id: model.selectedTab) {
             await model.attachSelectedTerminalIfNeeded()
+        }
+        .task(id: PluginLoadKey(sessionID: model.selectedTab, connected: model.isConnected)) {
+            guard let sessionID = model.selectedTab, model.isConnected else { return }
+            await model.loadPluginViews(for: sessionID)
         }
         .userActivity(SessionHandoff.activityType() ?? "", element: handoff) { handoff, activity in
             activity.title = handoff.title
@@ -551,4 +575,10 @@ private struct StatusBanner: View {
     NavigationStack {
         SessionTerminalView(model: .preview(connected: false))
     }
+}
+
+/// Reloads the session's plugin views when another session opens or the connection comes back.
+private struct PluginLoadKey: Equatable {
+    var sessionID: UUID?
+    var connected: Bool
 }
