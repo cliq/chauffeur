@@ -117,15 +117,19 @@ public actor TmuxHost {
             stoppedSockets.remove(socket)
             return try result.output.split(separator: "\n").map { line in
                 let fields = line.split(separator: "|", omittingEmptySubsequences: false).map(String.init)
-                guard fields.count == 9, let pid = Int32(fields[2]), ["0", "1"].contains(fields[3]), fields[4].isEmpty || Int32(fields[4]) != nil, let server = Int32(fields[6]) else {
+                guard fields.count == 9, ["0", "1"].contains(fields[3]),
+                      let pid = Int32(fields[2]) ?? (fields[2].isEmpty && fields[3] == "1" ? 0 : nil),
+                      fields[4].isEmpty || Int32(fields[4]) != nil, let server = Int32(fields[6]) else {
                     throw ChauffeurError("terminal_inventory", "Terminal service returned an unreadable inventory")
                 }
+                // tmux clears pane_pid after reaping a dead pane. Zero is only a
+                // placeholder for that dead pane; a live pane still needs a PID.
                 // tmux marks a pane dead at its terminal's end of file but learns how the
                 // process ended only by reaping it, and tmux 3.4 on Linux can miss the
                 // SIGCHLD, leaving an exit 0 without a status indefinitely. Until the status,
                 // the signal, or (on a tmux without `pane_dead_signal`) the process being
                 // gone says it ended, it is not dead yet.
-                let unreaped = fields[3] == "1" && fields[4].isEmpty && fields[5].isEmpty && !(kill(pid, 0) != 0 && errno == ESRCH)
+                let unreaped = pid != 0 && fields[3] == "1" && fields[4].isEmpty && fields[5].isEmpty && !(kill(pid, 0) != 0 && errno == ESRCH)
                 return (PaneIdentity(sessionName: fields[0], paneID: fields[1], processID: pid, dead: fields[3] == "1" && !unreaped, exitStatus: Int32(fields[4]), activity: Int(fields[7]), size: fields[8].isEmpty ? nil : fields[8]), unreaped, server)
             }
         }
