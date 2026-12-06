@@ -426,8 +426,19 @@ struct AppSnapshot: Decodable, Sendable {
             // An embedded agent without a background-task record may report
             // notFound before its first registration. Let register validate it.
             let needsRegistration = service.status == .notRegistered || service.status == .notFound
+            #if DEBUG
+            // Record this boot before launchd can start the runtime (see DebugServiceBoot).
+            try? DebugServiceBoot.record(dataRoot: serviceDataRoot)
+            #endif
             if needsRegistration { try service.register() }
             serviceRegistrationError = nil; serviceDiagnosticError = nil
+            #if DEBUG
+            // A Debug runtime that launchd started at login has exited. Start it
+            // again; launchctl leaves a running job alone.
+            if service.status == .enabled && !needsRegistration && !forceRestart && preferences.string(forKey: "registeredRuntimeBuild") == runtimeBuildFingerprint {
+                Task { try? await self.kickstartRuntimeProcess(restart: false) }
+            }
+            #endif
             if service.status == .requiresApproval { finishConnecting(); serviceMessage = "Allow Chauffeur in System Settings → Login Items & Extensions" }
             else if service.status == .enabled && !needsRegistration && (forceRestart || preferences.string(forKey: "registeredRuntimeBuild") != runtimeBuildFingerprint) {
                 // SMAppService can retain a previous helper's launch constraint,
@@ -525,7 +536,7 @@ struct AppSnapshot: Decodable, Sendable {
                 // Refreshing SMAppService registration can leave the previous
                 // process alive. Explicitly replace the registered launchd job's
                 // process, using the bundled label (including private test jobs).
-                try await restartRuntimeProcess()
+                try await kickstartRuntimeProcess(restart: true)
             }
             serviceRegistrationError = nil; serviceDiagnosticError = nil; reconnect()
             if service.status == .requiresApproval {
@@ -543,7 +554,25 @@ struct AppSnapshot: Decodable, Sendable {
             throw error
         }
     }
-    private func restartRuntimeProcess() async throws {
+    private var serviceDataRoot: URL { URL(fileURLWithPath: socketPath).deletingLastPathComponent().deletingLastPathComponent() }
+    #if DEBUG
+    /// Debug builds keep the background service only while the app runs, so it
+    /// is not registered at the next login. Probes keep it to test the release
+    /// lifetime, as does a quit that leaves sessions running.
+    /// Returns whether it unregistered the service.
+    func unregisterDebugServiceForQuit() async -> Bool {
+        let environment = ProcessInfo.processInfo.environment
+        guard !usesCustomSocket, !isServiceStopped,
+              environment["CHAUFFEUR_SERVICE_PROBE_DIR"] == nil, environment["CHAUFFEUR_SERVICE_PROBE_SOCKET"] == nil,
+              !snapshot.sessions.contains(where: { $0.state.isLive }),
+              service.status != .notRegistered else { return false }
+        connectionGeneration += 1
+        connection?.close()
+        return (try? await service.unregister()) != nil
+    }
+    #endif
+    /// Starts the registered launchd job's process; with `restart`, replaces it.
+    private func kickstartRuntimeProcess(restart: Bool) async throws {
         let plist = Bundle.main.bundleURL.appendingPathComponent("Contents/Library/LaunchAgents/dev.chauffeur.runtime.plist")
         let configuration = try PropertyListSerialization.propertyList(from: Data(contentsOf: plist), format: nil)
         guard let label = (configuration as? [String: Any])?["Label"] as? String, !label.isEmpty else {
@@ -554,7 +583,7 @@ struct AppSnapshot: Decodable, Sendable {
             let process = Process()
             let errors = Pipe()
             process.executableURL = URL(fileURLWithPath: "/bin/launchctl")
-            process.arguments = ["kickstart", "-k", job]
+            process.arguments = restart ? ["kickstart", "-k", job] : ["kickstart", job]
             process.standardOutput = FileHandle.nullDevice
             process.standardError = errors
             try process.run()

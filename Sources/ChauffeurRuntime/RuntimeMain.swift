@@ -27,10 +27,20 @@ import ChauffeurRuntimeKit
                 default: throw ChauffeurError("usage", "Unknown runtime option")
                 }
             }
+            let executable = try Platform.currentExecutable()
+            #if DEBUG && os(macOS)
+            // A Debug app's LaunchAgent survives reboots, and launchd starts it at
+            // login. Stay down unless the Debug app started this service in this
+            // boot. The Debug plist does not restart a job that exits successfully.
+            if getppid() == 1, executable.deletingLastPathComponent().deletingLastPathComponent().lastPathComponent == "Contents",
+               !DebugServiceBoot.startedThisBoot(dataRoot: root) {
+                Logger(subsystem: "dev.chauffeur.runtime", category: "startup").notice("Debug runtime not started by the Debug app in this boot; exiting")
+                return
+            }
+            #endif
             logs = try? RuntimeLogStore(root: RuntimeLogStore.directory(for: root))
             Platform.installNoOpSIGPIPEHandler()
             Platform.raiseOpenFileLimit()
-            let executable = try Platform.currentExecutable()
             let identity = try RuntimeIdentity(executable: executable, dataRoot: root)
             let ctl = executable.deletingLastPathComponent().appendingPathComponent("chauffeurctl").path
             guard FileManager.default.isExecutableFile(atPath: ctl) else { throw ChauffeurError("missing_helper", "Install chauffeurctl beside ChauffeurRuntime", path: ctl) }

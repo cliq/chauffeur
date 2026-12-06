@@ -74,6 +74,12 @@ fi
 mv "$task_sessions_app" "$task_app_dir/Library/ChauffeurSessions.app"
 cp "$SRCROOT/Resources/launchd/dev.chauffeur.runtime.plist" "$task_stage/dev.chauffeur.runtime.plist"
 /usr/libexec/PlistBuddy -c "Set :Label $task_service_label" "$task_stage/dev.chauffeur.runtime.plist"
+if [[ "$task_config" == debug ]]; then
+  # The Debug runtime exits successfully when launchd starts it at login without the
+  # Debug app (see DebugServiceBoot). Restart it only after a crash or kill.
+  /usr/libexec/PlistBuddy -c "Delete :KeepAlive" -c "Add :KeepAlive dict" -c "Add :KeepAlive:SuccessfulExit bool false" \
+    "$task_stage/dev.chauffeur.runtime.plist"
+fi
 # Bind the job to the helper's signing identity, or its exact code hash for an
 # ad-hoc build. Generate the constraint from the already-signed executable.
 /usr/bin/python3 "$SRCROOT/Scripts/runtime-launch-constraint.py" "$task_app_dir" "$task_stage/dev.chauffeur.runtime.plist"

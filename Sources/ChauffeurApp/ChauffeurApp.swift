@@ -179,11 +179,7 @@ import ChauffeurTerminalGhostty
                 // Also remove finished panes, so menu bar quit leaves no terminals behind.
                 _ = try await model.call("forceStopAllSessions")
                 try await model.stopBackgroundService()
-                let helperURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Library/ChauffeurNotifications.app").resolvingSymlinksInPath()
-                // Stop the helper after unregistering so the runtime cannot relaunch it.
-                for app in NSWorkspace.shared.runningApplications where app.bundleURL?.resolvingSymlinksInPath() == helperURL {
-                    app.terminate()
-                }
+                terminateNotificationHelper()
                 await finishQuitting(NSApp)
             } catch {
                 preparingToQuit = false
@@ -226,8 +222,18 @@ import ChauffeurTerminalGhostty
     }
     private func finishQuitting(_ sender: NSApplication) async {
         await model.finishPendingWindowWrites()
+        #if DEBUG
+        if await model.unregisterDebugServiceForQuit() { terminateNotificationHelper() }
+        #endif
         model.isTerminating = true
         sender.terminate(nil)
+    }
+    /// Stop the helper after unregistering the service, so the runtime cannot relaunch it.
+    private func terminateNotificationHelper() {
+        let helperURL = Bundle.main.bundleURL.appendingPathComponent("Contents/Library/ChauffeurNotifications.app").resolvingSymlinksInPath()
+        for app in NSWorkspace.shared.runningApplications where app.bundleURL?.resolvingSymlinksInPath() == helperURL {
+            app.terminate()
+        }
     }
 }
 extension Notification.Name { static let chauffeurCommand = Notification.Name("ChauffeurCommand") }
