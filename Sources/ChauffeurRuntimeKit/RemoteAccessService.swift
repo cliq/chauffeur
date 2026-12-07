@@ -304,7 +304,7 @@ public actor RemoteAccessService {
             case .unsupported:
                 throw ChauffeurError("phone_unsupported", "The iPhone controlling this session runs a Chauffeur version that cannot make network requests. Update the iPhone app")
             case .notControlling, .available:
-                throw ChauffeurError("phone_not_connected", "No iPhone controls this session's terminal. The user must open this session in the Chauffeur iPhone app and keep it in the foreground")
+                throw ChauffeurError("phone_not_connected", "No iPhone controls this session's terminal. The user must open this session in the Chauffeur iPhone app and keep it in the foreground; it keeps serving for about 30 seconds after it leaves the foreground, and keeps the screen awake while requests arrive")
             }
         }
         let requestID = request.id

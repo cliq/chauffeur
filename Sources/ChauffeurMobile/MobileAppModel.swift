@@ -133,6 +133,10 @@ final class MobileAppModel {
     /// Plugin views the Mac offers for each session, loaded when its terminal opens.
     var pluginViews: [UUID: [PluginViewSummary]] = [:]
     @ObservationIgnored var networkSharingExpiry: Task<Void, Never>?
+    /// Lets the screen lock again once agents stop making requests through the phone.
+    @ObservationIgnored var screenAwakeReset: Task<Void, Never>?
+    /// The background time iOS granted to keep serving agents' requests after the app left the foreground.
+    @ObservationIgnored var backgroundGrace: (task: UIBackgroundTaskIdentifier, detach: Task<Void, Never>)?
 
     @ObservationIgnored let credentials: any CredentialStore
     @ObservationIgnored let makeTerminalAdapter: @MainActor () -> any TerminalEngineAdapter
@@ -326,7 +330,10 @@ final class MobileAppModel {
         let session = self.session ?? RemoteHostSession(host: savedHost, journal: makeJournal(savedHost.hostID))
         self.session = session
         // After `self.session` is set: the expiry timer reads it.
-        if isNew { restoreNetworkSharing(on: session) }
+        if isNew {
+            restoreNetworkSharing(on: session)
+            session.onDeviceRequest = { [weak self] in self?.noteDeviceRequest() }
+        }
         let wasConnected = isConnected
         await session.connect()
         guard case .connected = session.connectionState else { return }
@@ -461,8 +468,11 @@ final class MobileAppModel {
     // MARK: - App lifecycle
 
     /// Detaches the visible terminal so the Mac can hand it to another client; the connection stays.
+    /// While its agent shares this phone's network, the terminal (and with it, control) stays attached for the
+    /// background time iOS grants, so a short trip away from the app doesn't cut the agent off.
     func handleBackground() {
         guard let id = selectedTab, let controller = terminals[id] else { return }
+        if sharesNetwork(with: id), startBackgroundGrace() { return }
         Task { await controller.detach() }
     }
 
@@ -470,6 +480,7 @@ final class MobileAppModel {
     /// detached ourselves is attached again; one that lost its stream reattaches through
     /// `handleForeground()`; one that lost control stays put until the user takes control.
     func handleForeground() async {
+        endBackgroundGrace(detach: false)
         guard session != nil else { return }
         switch connectionState {
         case .connecting:

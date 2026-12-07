@@ -176,7 +176,8 @@ network the phone is on, for example to reach a device on the user's local
 network while they work away from this host. It works only while the user has
 your session open in the Chauffeur iPhone app with network sharing on, and
 fails at once with the reason otherwise: tell the user what to do instead of
-retrying.
+retrying. Cookies that responses set are kept for your session and sent back
+on later requests to the same site; pass `resetCookies` to start over.
 
 ## Follow-up, closure, and recovery
 

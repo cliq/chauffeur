@@ -64,7 +64,7 @@ enum PhoneHTTPTool {
         if response.body.count <= maxBytes, !isBinary(contentType), let text = String(data: response.body, encoding: .utf8) {
             fields["body"] = .string(text)
         } else {
-            let url = try save(response.body, requestID: requestID, contentType: contentType, folder: folder)
+            let url = try save(response.body, requestID: requestID, sourceURL: response.url, contentType: contentType, folder: folder)
             fields["bodyPath"] = .string(url.path)
             fields["note"] = .string("The \(response.body.count)-byte body was saved to bodyPath instead of being returned inline.")
         }
@@ -78,7 +78,7 @@ enum PhoneHTTPTool {
     }
 
     /// Saves a body readable only by this user, in its own folder, and removes bodies older than a day.
-    private static func save(_ body: Data, requestID: UUID, contentType: String, folder: URL) throws -> URL {
+    private static func save(_ body: Data, requestID: UUID, sourceURL: String, contentType: String, folder: URL) throws -> URL {
         let manager = FileManager.default
         try manager.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let cutoff = Date().addingTimeInterval(-bodyRetention)
@@ -89,11 +89,21 @@ enum PhoneHTTPTool {
         }
         let directory = folder.appendingPathComponent(requestID.uuidString, isDirectory: true)
         try manager.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let url = directory.appendingPathComponent("body" + fileExtension(contentType))
+        let url = directory.appendingPathComponent(fileName(sourceURL: sourceURL, contentType: contentType))
         guard manager.createFile(atPath: url.path, contents: body, attributes: [.posixPermissions: 0o600]) else {
             throw ChauffeurError("phone_body_unsaved", "The response body could not be saved on this host", path: url.path)
         }
         return url
+    }
+
+    /// The URL's last path component, so bulk downloads stay recognisable, or "body" when it has none.
+    static func fileName(sourceURL: String, contentType: String) -> String {
+        let last = URL(string: sourceURL)?.lastPathComponent ?? ""
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._-"))
+        var name = String(String.UnicodeScalarView(last.unicodeScalars.map { allowed.contains($0) ? $0 : "_" }).prefix(100))
+        if name.isEmpty || name == "/" || name.allSatisfy({ $0 == "." || $0 == "_" }) { name = "body" }
+        if !name.contains(".") { name += fileExtension(contentType) }
+        return name
     }
 
     private static func fileExtension(_ contentType: String) -> String {

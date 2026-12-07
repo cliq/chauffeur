@@ -192,6 +192,8 @@ public final class RemoteHostSession {
     /// The latest agent requests this phone handled for this Mac, newest first.
     public private(set) var networkLog: [NetworkRequestLogEntry] = []
     public static let networkLogLimit = 50
+    /// Called on the main actor when an agent's request arrives, before it is made.
+    @ObservationIgnored public var onDeviceRequest: (@MainActor () -> Void)?
     /// Makes an agent's request; replaced in tests.
     @ObservationIgnored public var performDeviceHTTP: @Sendable (DeviceHTTPRequest, NetworkSharingScope) async -> DeviceHTTPAnswer = {
         await DeviceHTTPExecutor.perform($0, scope: $1)
@@ -735,6 +737,7 @@ public final class RemoteHostSession {
     /// Makes an agent's request within the sharing setting and sends the Mac the answer.
     private func answer(_ request: DeviceHTTPRequest) async {
         guard let connection else { return }
+        onDeviceRequest?()
         let started = Date()
         let settings = networkSharing
         let answer: DeviceHTTPAnswer

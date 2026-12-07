@@ -235,14 +235,21 @@ turns itself off after 1 or 4 hours, or when the app quits. **Addresses** limits
 requests to private and link-local addresses (`.local` names, and names that
 resolve only to such addresses) or allows any address. Only a session whose
 terminal the phone controls can use it: screens pushed over the terminal keep
-that, while going to the background, switching sessions, **Close**, or the Mac
-taking control end it. The terminal shows an orange antenna while its agent can
+that, while switching sessions, **Close**, or the Mac taking control end it.
+Going to the background (or locking the screen) ends it once the background time
+iOS grants runs out, about 30 seconds. While agents' requests keep arriving, the
+phone keeps its screen from auto-locking, until 3 minutes after the last one.
+The terminal shows an orange antenna while its agent can
 use the phone's network; tap it, or **Recent Requests** in Settings, for the
 last 50 requests. The tool fails at once, saying why, when no phone qualifies;
 the phone checks the address again on every redirect. Responses are capped at
 2.5 MiB. The agent gets a UTF-8 body of up to 32 KiB (its `maxBytes`) inline,
-and a larger or binary body as a file in the Mac user's temporary folder,
-deleted after a day. With a full-tunnel VPN, the phone's network must still be
+and a larger or binary body as a file in the Mac user's temporary folder, named
+after the URL and deleted after a day. The Mac keeps the cookies that responses
+set, per session and in memory only. It sends them with that session's later
+requests to the same site, so a device's login survives between calls. An
+explicit `Cookie` header replaces them for one request, and `resetCookies`
+clears them. With a full-tunnel VPN, the phone's network must still be
 reachable (for a Tailscale exit node, turn on *Allow LAN access*). Capability
 `device.http.v1`: the Mac sends `deviceHTTPRequest` events only to phones that
 list it, and the phone answers with `answerDeviceRequest` and reports its
@@ -322,7 +329,8 @@ agent in a session the phone controls can reach whatever the phone can reach on
 its current network, including routers and other devices without their own
 authentication, and with **Any Address** the internet. The phone enforces the
 address scope itself, before sending and on every redirect, and keeps no
-cookies, cache or stored credentials for these requests. `allowInsecureTLS`
+cookies, cache or stored credentials for these requests. The Mac keeps each
+session's cookies in memory and sends them with its later requests. `allowInsecureTLS`
 skips certificate checks only for private addresses. The iPhone app allows
 plain `http://` everywhere (`NSAllowsArbitraryLoads`), which App Store review
 would question.

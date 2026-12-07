@@ -113,6 +113,8 @@ public actor RuntimeCoordinator {
     private var notificationHelperAvailable = false
     private var notificationCleanupPending = false
     private var remoteAccess: RemoteAccessService?
+    /// Cookies from each session's `chauffeur_phone_http` responses, sent back with its later requests.
+    private var phoneCookies = PhoneCookieJar()
     public func attachRemoteAccess(_ service: RemoteAccessService) { remoteAccess = service }
     private func remoteAccessService() throws -> RemoteAccessService {
         guard let remoteAccess else { throw ChauffeurError("remote_access_unavailable", "Remote access is not available in this runtime") }
@@ -1348,8 +1350,24 @@ public actor RuntimeCoordinator {
         guard let remoteAccess else {
             throw ChauffeurError("phone_not_connected", "Remote access is not running on this host, so no iPhone is connected")
         }
+        if arguments["resetCookies"].bool == true { phoneCookies.reset(session: caller.sessionID) }
+        // An explicit Cookie header replaces the stored cookies for this request.
+        var sentCookies: [String] = []
+        if let url = URL(string: request.url), !request.headers.contains(where: { $0.name.caseInsensitiveCompare("Cookie") == .orderedSame }),
+           let stored = phoneCookies.header(for: url, session: caller.sessionID) {
+            bounded.headers.append(HTTPHeaderField(name: "Cookie", value: stored.value))
+            sentCookies = stored.names
+        }
         let response = try await remoteAccess.performDeviceHTTP(bounded, wait: TimeInterval(wait))
-        return try PhoneHTTPTool.result(response, requestID: request.id, maxBytes: arguments["maxBytes"].int ?? PhoneHTTPTool.defaultInlineBytes)
+        if let url = URL(string: response.url) ?? URL(string: request.url) {
+            phoneCookies.store(response.headers, from: url, session: caller.sessionID)
+        }
+        var result = try PhoneHTTPTool.result(response, requestID: request.id, maxBytes: arguments["maxBytes"].int ?? PhoneHTTPTool.defaultInlineBytes)
+        if !sentCookies.isEmpty, case .object(var fields) = result {
+            fields["sentCookies"] = .array(sentCookies.map { .string($0) })
+            result = .object(fields)
+        }
+        return result
     }
     private func checkoutNoteTool(caller: Caller, arguments: JSONValue, writing: Bool) async throws -> JSONValue {
         guard let path = arguments["path"].string ?? sessions[caller.sessionID]?.launch.workingDirectory else {

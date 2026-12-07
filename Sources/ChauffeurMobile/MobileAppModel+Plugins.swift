@@ -1,6 +1,7 @@
 import Foundation
 import ChauffeurRemoteProtocol
 import ChauffeurRemoteClient
+import UIKit
 
 /// How long network sharing stays on once the user turns it on.
 enum NetworkSharingDuration: String, CaseIterable, Identifiable {
@@ -91,6 +92,59 @@ extension MobileAppModel {
             settings.enabled = false
             settings.expiresAt = nil
             self.setNetworkSharing(settings)
+        }
+    }
+
+    // MARK: - Serving agents while away
+
+    /// How long the screen stays awake after an agent's last request through the phone.
+    static let screenAwakeAfterRequest: Duration = .seconds(180)
+    /// Seconds of granted background time left when the terminal is detached, so the detach still reaches the Mac.
+    static let backgroundGraceMargin: TimeInterval = 5
+
+    /// Keeps auto-lock from suspending the app in the middle of an agent's run of requests.
+    func noteDeviceRequest() {
+        UIApplication.shared.isIdleTimerDisabled = true
+        screenAwakeReset?.cancel()
+        screenAwakeReset = Task { [weak self] in
+            try? await Task.sleep(for: Self.screenAwakeAfterRequest)
+            guard !Task.isCancelled else { return }
+            UIApplication.shared.isIdleTimerDisabled = false
+            self?.screenAwakeReset = nil
+        }
+    }
+
+    /// Asks iOS for background time and detaches the visible terminal shortly before it runs out.
+    /// Returns false when iOS grants none.
+    func startBackgroundGrace() -> Bool {
+        endBackgroundGrace(detach: false)
+        let task = UIApplication.shared.beginBackgroundTask(withName: "Chauffeur network sharing") { [weak self] in
+            MainActor.assumeIsolated { self?.endBackgroundGrace(detach: true) }
+        }
+        guard task != .invalid else { return false }
+        let remaining = UIApplication.shared.backgroundTimeRemaining
+        let wait = remaining.isFinite ? max(0, remaining - Self.backgroundGraceMargin) : 25
+        let detach = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled else { return }
+            self?.endBackgroundGrace(detach: true)
+        }
+        backgroundGrace = (task, detach)
+        return true
+    }
+
+    /// Ends the background time, first detaching the visible terminal when the app is still away.
+    func endBackgroundGrace(detach: Bool) {
+        guard let grace = backgroundGrace else { return }
+        backgroundGrace = nil
+        grace.detach.cancel()
+        guard detach, let id = selectedTab, let controller = terminals[id] else {
+            UIApplication.shared.endBackgroundTask(grace.task)
+            return
+        }
+        Task {
+            await controller.detach()
+            UIApplication.shared.endBackgroundTask(grace.task)
         }
     }
 
