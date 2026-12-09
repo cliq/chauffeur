@@ -45,6 +45,54 @@ final class SessionLinkRoutingTests: XCTestCase {
         XCTAssertEqual(model.connectError, "That session is no longer available on Leo's Mac.")
     }
 
+    func testOpeningASessionFromTheNewSessionStepsReturnsToTheListBeforePushingTheTerminal() async throws {
+        let model = MobileAppModel.preview()
+        let target = try XCTUnwrap(model.liveSessions.last)
+        let location = model.location(of: target)
+        model.path = [.sessions, .newSession, .repository(projectID: location.projectID), .launch(location)]
+
+        model.openSession(target.id)
+
+        XCTAssertEqual(model.path, [.sessions], "The deep stack is dropped first, in its own change")
+        XCTAssertEqual(model.selectedTab, target.id)
+        try await Task.sleep(for: .milliseconds(MobileAppModel.terminalPushDelayMilliseconds + 200))
+        XCTAssertEqual(model.path, [.sessions, .terminal])
+    }
+
+    func testTheTerminalIsNotPushedOverANavigationThatHappenedMeanwhile() async throws {
+        let model = MobileAppModel.preview()
+        let target = try XCTUnwrap(model.liveSessions.last)
+        model.path = [.sessions, .newSession]
+
+        model.openSession(target.id)
+        model.path = []
+
+        try await Task.sleep(for: .milliseconds(MobileAppModel.terminalPushDelayMilliseconds + 200))
+        XCTAssertEqual(model.path, [])
+    }
+
+    func testALinkToAnUnknownSessionCancelsAPendingTerminalPush() async throws {
+        let model = MobileAppModel.preview()
+        let target = try XCTUnwrap(model.liveSessions.last)
+        model.path = [.sessions, .newSession]
+        model.openSession(target.id)
+
+        await model.openSessionURL(SessionLink(projectID: UUID(), sessionID: UUID()).url(scheme: MobileAppModel.urlScheme))?.value
+
+        try await Task.sleep(for: .milliseconds(MobileAppModel.terminalPushDelayMilliseconds + 200))
+        XCTAssertEqual(model.path, [.sessions], "The list stays up with the link's message")
+    }
+
+    func testOpeningASessionWithTheTerminalBelowPopsBackToIt() throws {
+        let model = MobileAppModel.preview()
+        let target = try XCTUnwrap(model.liveSessions.last)
+        model.path = [.sessions, .terminal, .progress(sessionID: target.id)]
+
+        model.openSession(target.id)
+
+        XCTAssertEqual(model.path, [.sessions, .terminal])
+    }
+
     func testLinkWhoseProjectDoesNotMatchTheSessionIsRejected() async throws {
         let model = MobileAppModel.preview()
         let target = try XCTUnwrap(model.liveSessions.last)

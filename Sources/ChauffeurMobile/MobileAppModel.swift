@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftUI
 import UIKit
 import ChauffeurRemoteProtocol
 import ChauffeurRemoteClient
@@ -383,6 +384,7 @@ final class MobileAppModel {
     func select(_ hostID: UUID) {
         guard hostID != selectedHostID, savedHosts.contains(where: { $0.hostID == hostID }) else { return }
         replaceSession()
+        pendingTerminalPush = nil
         path = []
         connectError = nil
         // A pending link is only ever resolved against the Mac that was selected when it arrived.
@@ -401,6 +403,7 @@ final class MobileAppModel {
     func forget(_ hostID: UUID) {
         if hostID == selectedHostID {
             replaceSession()
+            pendingTerminalPush = nil
             path = []
             pendingSessionRoute = nil
             selectedHostID = nil
@@ -454,6 +457,7 @@ final class MobileAppModel {
             // Like the Mac, fall back to the list, which shows the message.
             connectError = "That session is no longer available on \(hostName ?? "this Mac")."
             Self.dismissKeyboard()
+            pendingTerminalPush = nil
             path = [.sessions]
             return
         }
@@ -511,12 +515,52 @@ final class MobileAppModel {
         // A keyboard left up by the launch form would otherwise cover the terminal: the terminal only
         // learns the keyboard's height from frame changes that happen while it is on screen.
         Self.dismissKeyboard()
-        if path.last != .terminal {
-            path = [.sessions, .terminal]
-        }
         selectTab(id)
-        // Retry once the navigation transition has settled so the terminal view is in a window and
-        // can take focus; a no-op when the first attempt already attached.
+        // A newer open replaces a terminal push still waiting below.
+        pendingTerminalPush = nil
+        if let terminal = path.firstIndex(of: .terminal) {
+            // Already in the stack: only pops, which go through in one change.
+            if terminal < path.count - 1 {
+                path = Array(path[...terminal])
+            }
+            retryAttachAfterTransition()
+            return
+        }
+        guard path.count > 1 else {
+            path = [.sessions, .terminal]
+            retryAttachAfterTransition()
+            return
+        }
+        // From deeper in the stack (the new-session steps), swapping it for `[.sessions, .terminal]`
+        // in one animated change can leave the phone's NavigationStack showing the old top screen
+        // while the path already says terminal. Drop back to the list without animation first, then
+        // push the terminal once that has landed.
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { path = [.sessions] }
+        let push = UUID()
+        pendingTerminalPush = push
+        Task {
+            try? await Task.sleep(for: .milliseconds(Self.terminalPushDelayMilliseconds))
+            // A Mac switch, a link or another tap may have moved on in the meantime.
+            guard pendingTerminalPush == push, path == [.sessions], selectedTab == id else { return }
+            pendingTerminalPush = nil
+            path.append(.terminal)
+            retryAttachAfterTransition()
+            await attachSelectedTerminalIfNeeded()
+        }
+    }
+
+    /// Set while `openSession` waits to push the terminal over the session list; anything that
+    /// navigates elsewhere in the meantime clears it.
+    @ObservationIgnored private var pendingTerminalPush: UUID?
+
+    /// The pause between dropping a deep stack back to the session list and pushing the terminal.
+    static let terminalPushDelayMilliseconds = 80
+
+    /// Retries the attach once the navigation transition has settled, so the terminal view is in a
+    /// window and can take focus; a no-op when an earlier attempt already attached.
+    private func retryAttachAfterTransition() {
         Task {
             try? await Task.sleep(for: .milliseconds(400))
             await attachSelectedTerminalIfNeeded()
