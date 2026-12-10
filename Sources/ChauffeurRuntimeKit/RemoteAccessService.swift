@@ -380,7 +380,8 @@ public actor RemoteAccessService {
         persistLastSeenIfDue()
         connectionDevices[connectionID] = hello.deviceID
         return .success(HostInfo(hostID: configuration.hostID, hostName: hostName, runtimeVersion: RuntimeVersion.current, build: build.rawValue,
-                                 protocolVersion: RemoteProtocol.version, capabilities: RemoteProtocol.capabilities))
+                                 protocolVersion: RemoteProtocol.version, capabilities: RemoteProtocol.capabilities,
+                                 addresses: Self.lanAddresses()))
     }
 
     private func startInventoryPolling() {

@@ -334,6 +334,8 @@ final class MobileAppModel {
         if isNew {
             restoreNetworkSharing(on: session)
             session.onDeviceRequest = { [weak self] in self?.noteDeviceRequest() }
+            let hostID = savedHost.hostID
+            session.onAddressesLearned = { [weak self] in self?.learnAddresses($0, for: hostID) }
         }
         let wasConnected = isConnected
         await session.connect()
@@ -397,6 +399,21 @@ final class MobileAppModel {
     func connect(to hostID: UUID) async {
         select(hostID)
         await connect()
+    }
+
+    /// Saves the addresses a Mac reported into its stored credentials, so the next launch can reach
+    /// it through another interface. Merges into what is stored now, never into an older copy, so a
+    /// re-pairing that raced the report keeps its new token.
+    func learnAddresses(_ reported: [String], for hostID: UUID) {
+        guard let stored = savedHosts.first(where: { $0.hostID == hostID }) else { return }
+        let learned = stored.learning(reported)
+        guard learned != stored else { return }
+        do {
+            try credentials.save(learned)
+            savedHosts = try credentials.loadAll()
+        } catch {
+            // The addresses are still used for this launch; they are learned again next time.
+        }
     }
 
     /// Removes a paired Mac and its credentials; the Mac keeps its own device record.

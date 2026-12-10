@@ -68,6 +68,23 @@ struct RemoteEndToEndTests {
         await fixture.teardown()
     }
 
+    @Test func aMacIsReachedThroughALearnedAddressWhenTheTypedOneIsUnreachable() async throws {
+        let fixture = try await EndToEndFixture.make(); defer { fixture.cleanup() }
+        var host = try await fixture.pair()
+        // TEST-NET-1 never answers, like an unplugged Ethernet address: the connect would wait out its deadline.
+        host.host = "192.0.2.1"
+        host.learnedAddresses = ["127.0.0.1"]
+        let phone = RemoteHostSession(host: host, journal: InMemoryOperationJournal())
+        let started = ContinuousClock.now
+        await phone.connect()
+        defer { phone.disconnect() }
+        guard case .connected(let info) = phone.connectionState else { Issue.record("not connected: \(phone.connectionState)"); return }
+        #expect(ContinuousClock.now - started < .seconds(NetworkTransport.connectTimeout / 2))
+        // The host reports its LAN addresses (none may exist on a CI machine, but the field is sent).
+        #expect(info.addresses != nil)
+        #expect(phone.savedHost.host == "192.0.2.1")
+    }
+
     @Test func terminalRoundTripAndHandoff() async throws {
         let fixture = try await EndToEndFixture.make(); defer { fixture.cleanup() }
         let host = try await fixture.pair()

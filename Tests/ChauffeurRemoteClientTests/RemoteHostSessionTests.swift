@@ -12,8 +12,10 @@ struct RemoteHostSessionTests {
         private(set) var pairs: [InMemoryTransportPair] = []
         private(set) var hosts: [FakeHost] = []
         var configure: (FakeHost) -> Void = { _ in }
+        var onConnect: (SavedHost) -> Void = { _ in }
 
         func makeConnection(_ savedHost: SavedHost) -> RemoteConnection {
+            onConnect(savedHost)
             let pair = InMemoryTransportPair()
             let host = FakeHost(transport: pair.server)
             configure(host)
@@ -28,6 +30,33 @@ struct RemoteHostSessionTests {
         let factory = HostFactory()
         let session = RemoteHostSession(host: Fixtures.savedHost(), journal: journal, makeConnection: { factory.makeConnection($0) })
         return (session, factory)
+    }
+
+    @Test func connectingLearnsTheMacsOtherAddressesAndReconnectsTryThem() async throws {
+        let (session, factory) = makeSession()
+        var seen: [SavedHost] = []
+        var reported: [[String]] = []
+        session.onAddressesLearned = { reported.append($0) }
+        factory.configure = { host in
+            host.responder = { request in
+                guard case .hello = request.operation else { return FakeHost.defaultResponse(for: request) }
+                var info = FakeHost.hostInfo()
+                info.addresses = ["192.168.1.10", "192.168.1.11"]
+                return RemoteResponse(id: request.id, result: .hostInfo(info))
+            }
+        }
+        factory.onConnect = { seen.append($0) }
+
+        await session.connect()
+        #expect(session.savedHost.learnedAddresses == ["192.168.1.11"])
+        #expect(reported == [["192.168.1.10", "192.168.1.11"]])
+
+        session.disconnect()
+        await session.connect()
+        #expect(seen.map(\.learnedAddresses) == [[], ["192.168.1.11"]])
+        // Nothing new: nothing to persist.
+        #expect(reported.count == 1)
+        session.disconnect()
     }
 
     @Test func helloAdvertisesThatEverySessionKindDecodes() async throws {

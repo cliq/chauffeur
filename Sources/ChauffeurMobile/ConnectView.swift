@@ -163,6 +163,13 @@ private struct SavedHostRow: View {
                     Text("\(saved.host):\(String(saved.port))")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    if !saved.learnedAddresses.isEmpty {
+                        Text("Also \(saved.learnedAddresses.joined(separator: ", "))")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
                 }
                 Spacer()
                 if isSelected {

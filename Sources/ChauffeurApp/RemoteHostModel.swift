@@ -49,6 +49,7 @@ final class RemoteHostStore {
         if let model = models[id] { return model }
         guard let host = host(id) else { return nil }
         let model = RemoteHostModel(host: host, makeTerminalAdapter: makeTerminalAdapter)
+        model.onAddressesLearned = { [weak self] in self?.learnAddresses($0, for: id) }
         models[id] = model
         return model
     }
@@ -75,6 +76,20 @@ final class RemoteHostStore {
             self.error = String(describing: error)
         }
         return nil
+    }
+
+    /// Saves the addresses a server reported into its stored credentials, merged into what is
+    /// stored now so a re-pairing that raced the report keeps its new token.
+    func learnAddresses(_ reported: [String], for id: UUID) {
+        guard let stored = host(id) else { return }
+        let learned = stored.learning(reported)
+        guard learned != stored else { return }
+        do {
+            try credentials.save(learned)
+            savedHosts = try credentials.loadAll()
+        } catch {
+            self.error = "The server's addresses could not be saved: \(error)"
+        }
     }
 
     /// Removes the server's credentials here; the server keeps its device record until revoked.
@@ -107,6 +122,8 @@ final class RemoteHostModel {
     private(set) var terminals: [UUID: RemoteSessionController] = [:]
 
     @ObservationIgnored private let makeTerminalAdapter: @MainActor () -> any TerminalEngineAdapter
+    /// Called with the addresses the server reported when they add to the saved ones.
+    @ObservationIgnored var onAddressesLearned: (@MainActor ([String]) -> Void)?
     @ObservationIgnored private var adapters: [UUID: any TerminalEngineAdapter] = [:]
     /// The latest terminal transition; each one waits for the one before it.
     @ObservationIgnored private var transition: Task<Void, Never>?
@@ -181,6 +198,11 @@ final class RemoteHostModel {
             clientName: Host.current().localizedName ?? "Mac",
             clientVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
         )
+        session.onAddressesLearned = { [weak self] reported in
+            guard let self else { return }
+            savedHost = savedHost.learning(reported)
+            onAddressesLearned?(reported)
+        }
         self.session = session
         let wasConnected = isConnected
         await session.connect()

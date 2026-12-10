@@ -107,7 +107,9 @@ public enum HostConnectionState: Equatable, Sendable {
 @MainActor
 @Observable
 public final class RemoteHostSession {
-    public let savedHost: SavedHost
+    /// The Mac's credentials and addresses. Connecting merges the addresses the Mac reports into
+    /// `learnedAddresses`, so a reconnect can reach it through another interface.
+    public private(set) var savedHost: SavedHost
     public private(set) var connectionState: HostConnectionState = .disconnected
     public private(set) var inventory: InventorySnapshot?
     /// True once the inventory may no longer match the Mac (after any disconnect).
@@ -192,6 +194,9 @@ public final class RemoteHostSession {
     /// The latest agent requests this phone handled for this Mac, newest first.
     public private(set) var networkLog: [NetworkRequestLogEntry] = []
     public static let networkLogLimit = 50
+    /// Called on the main actor with the addresses a Mac reported when they add to the saved ones,
+    /// for the app to persist with `SavedHost.learning(_:)`.
+    @ObservationIgnored public var onAddressesLearned: (@MainActor ([String]) -> Void)?
     /// Called on the main actor when an agent's request arrives, before it is made.
     @ObservationIgnored public var onDeviceRequest: (@MainActor () -> Void)?
     /// Makes an agent's request; replaced in tests.
@@ -215,12 +220,7 @@ public final class RemoteHostSession {
         clientName: String = "Chauffeur",
         clientVersion: String = "0.1",
         makeConnection: @escaping @MainActor (SavedHost) -> RemoteConnection = { host in
-            RemoteConnection(
-                transport: NetworkTransport(
-                    endpoint: RemoteEndpoint(host: host.host, port: host.port),
-                    presharedKey: host.remoteAccessKey
-                )
-            )
+            RemoteConnection(transport: RemoteHostSession.makeTransport(for: host))
         }
     ) {
         self.savedHost = host
@@ -258,6 +258,7 @@ public final class RemoteHostSession {
         )
         do {
             let info = try await connection.connect(hello: hello)
+            learnAddresses(info.addresses ?? [])
             connectionState = .connected(info)
             await observe(connection)
             await sendNetworkSharing()
@@ -272,6 +273,21 @@ public final class RemoteHostSession {
             markStale()
             connectionState = .unavailable(message: String(describing: error))
         }
+    }
+
+    /// One transport to the typed address, or a race across it and the learned ones.
+    public nonisolated static func makeTransport(for host: SavedHost) -> any RemoteTransport {
+        let transports: [any RemoteTransport] = host.candidateAddresses.map {
+            NetworkTransport(endpoint: RemoteEndpoint(host: $0, port: host.port), presharedKey: host.remoteAccessKey)
+        }
+        return transports.count == 1 ? transports[0] : RacingTransport(candidates: transports)
+    }
+
+    private func learnAddresses(_ reported: [String]) {
+        let learned = savedHost.learning(reported)
+        guard learned.learnedAddresses != savedHost.learnedAddresses else { return }
+        savedHost = learned
+        onAddressesLearned?(reported)
     }
 
     /// Confirms the Mac still answers on the current connection. A suspended iPhone can lose its

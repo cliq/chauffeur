@@ -377,6 +377,9 @@ public struct HostInfo: Codable, Equatable, Sendable {
     public var build: String
     public var protocolVersion: Int
     public var capabilities: [String]
+    /// The host's LAN addresses, so a client can reach it through another interface later.
+    /// Absent from hosts that predate it.
+    public var addresses: [String]?
 
     public init(
         hostID: UUID,
@@ -384,7 +387,8 @@ public struct HostInfo: Codable, Equatable, Sendable {
         runtimeVersion: String,
         build: String,
         protocolVersion: Int,
-        capabilities: [String] = []
+        capabilities: [String] = [],
+        addresses: [String]? = nil
     ) {
         self.hostID = hostID
         self.hostName = hostName
@@ -392,6 +396,7 @@ public struct HostInfo: Codable, Equatable, Sendable {
         self.build = build
         self.protocolVersion = protocolVersion
         self.capabilities = capabilities
+        self.addresses = addresses
     }
 }
 

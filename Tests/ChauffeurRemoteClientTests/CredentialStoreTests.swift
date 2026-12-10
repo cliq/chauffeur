@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import ChauffeurRemoteProtocol
 @testable import ChauffeurRemoteClient
 
 struct CredentialStoreTests {
@@ -30,6 +31,56 @@ struct CredentialStoreTests {
         let host = Fixtures.savedHost()
         let data = try JSONEncoder().encode(host)
         #expect(try JSONDecoder().decode(SavedHost.self, from: data) == host)
+    }
+
+    /// The shape builds before learned addresses wrote to the keychain and the file store.
+    static let preAddressJSON = """
+    {"hostID":"11111111-1111-1111-1111-111111111111","name":"Mac","host":"10.0.1.7","port":51847,\
+    "remoteAccessKey":"q6ur","deviceID":"22222222-2222-2222-2222-222222222222","deviceToken":"token","pairedAt":0}
+    """
+
+    @Test func hostsSavedBeforeAddressesWereLearnedStillLoad() throws {
+        let list = try JSONDecoder().decode([SavedHost].self, from: Data("[\(Self.preAddressJSON)]".utf8))
+        #expect(list.map(\.host) == ["10.0.1.7"])
+        #expect(list.first?.learnedAddresses == [])
+        #expect(list.first?.deviceToken == "token")
+
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("chauffeur-cred-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let legacy = dir.appendingPathComponent("saved-host.json")
+        try Data(Self.preAddressJSON.utf8).write(to: legacy)
+        let store = FileCredentialStore(url: dir.appendingPathComponent("saved-hosts.json"), legacyURL: legacy)
+        let loaded = try store.loadAll()
+        #expect(loaded.count == 1)
+        #expect(loaded.first?.learnedAddresses == [])
+
+        // Learning and saving round-trips the new field.
+        try store.saveAll(loaded.map { $0.learning(["10.0.1.80"]) })
+        #expect(try store.loadAll().first?.candidateAddresses == ["10.0.1.7", "10.0.1.80"])
+    }
+
+    @Test func learningAddressesKeepsTheTypedHostFirstAndAccumulates() {
+        var host = Fixtures.savedHost()
+        host.host = "10.0.1.7"
+        let docked = host.learning(["10.0.1.7", "10.0.1.80"])
+        #expect(docked.host == "10.0.1.7")
+        #expect(docked.learnedAddresses == ["10.0.1.80"])
+
+        // A report without an address keeps it, behind the reported ones.
+        let travelling = docked.learning(["192.168.0.20", " ", "10.0.1.80"])
+        #expect(travelling.learnedAddresses == ["192.168.0.20", "10.0.1.80"])
+        #expect(travelling.learning([]).learnedAddresses == travelling.learnedAddresses)
+
+        let many = host.learning((1...10).map { "10.0.2.\($0)" })
+        #expect(many.learnedAddresses.count == SavedHost.learnedAddressLimit)
+        #expect(many.learnedAddresses.first == "10.0.2.1")
+    }
+
+    @Test func hostInfoFromAnOlderHostHasNoAddresses() throws {
+        let json = #"{"hostID":"11111111-1111-1111-1111-111111111111","hostName":"Mac","runtimeVersion":"1","build":"release","protocolVersion":1,"capabilities":[]}"#
+        let info = try JSONDecoder().decode(HostInfo.self, from: Data(json.utf8))
+        #expect(info.addresses == nil)
     }
 
     @Test func pendingOperationsAreJournaledPerMac() throws {

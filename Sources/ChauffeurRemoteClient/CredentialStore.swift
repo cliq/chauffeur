@@ -12,6 +12,12 @@ public struct SavedHost: Codable, Equatable, Sendable, Identifiable {
     public var deviceID: UUID
     public var deviceToken: String
     public var pairedAt: Date
+    /// Other addresses the Mac reported for itself (for example Wi-Fi next to Ethernet), newest
+    /// first. Connections try them alongside `host`, which stays the address the user typed.
+    public var learnedAddresses: [String]
+
+    /// The most learned addresses kept; older ones drop off as new ones are reported.
+    public static let learnedAddressLimit = 6
 
     public init(
         hostID: UUID,
@@ -21,7 +27,8 @@ public struct SavedHost: Codable, Equatable, Sendable, Identifiable {
         remoteAccessKey: Data,
         deviceID: UUID,
         deviceToken: String,
-        pairedAt: Date
+        pairedAt: Date,
+        learnedAddresses: [String] = []
     ) {
         self.hostID = hostID
         self.name = name
@@ -31,6 +38,46 @@ public struct SavedHost: Codable, Equatable, Sendable, Identifiable {
         self.deviceID = deviceID
         self.deviceToken = deviceToken
         self.pairedAt = pairedAt
+        self.learnedAddresses = learnedAddresses
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case hostID, name, host, port, remoteAccessKey, deviceID, deviceToken, pairedAt, learnedAddresses
+    }
+
+    /// Hosts saved before addresses were learned have no `learnedAddresses` and decode with none.
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        hostID = try container.decode(UUID.self, forKey: .hostID)
+        name = try container.decode(String.self, forKey: .name)
+        host = try container.decode(String.self, forKey: .host)
+        port = try container.decode(Int.self, forKey: .port)
+        remoteAccessKey = try container.decode(Data.self, forKey: .remoteAccessKey)
+        deviceID = try container.decode(UUID.self, forKey: .deviceID)
+        deviceToken = try container.decode(String.self, forKey: .deviceToken)
+        pairedAt = try container.decode(Date.self, forKey: .pairedAt)
+        learnedAddresses = try container.decodeIfPresent([String].self, forKey: .learnedAddresses) ?? []
+    }
+
+    /// Every address to try, the typed one first.
+    public var candidateAddresses: [String] { [host] + learnedAddresses }
+
+    /// This host with `reported` merged into its learned addresses: the reported ones first, then
+    /// earlier ones still under the limit. Accumulates rather than replaces, so an address missing
+    /// from one report (Ethernet unplugged at the time) is still tried later; a stale one costs
+    /// nothing, since only the paired Mac holds the key.
+    public func learning(_ reported: [String]) -> SavedHost {
+        var merged: [String] = []
+        for address in reported + learnedAddresses {
+            let trimmed = address.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty,
+                  trimmed.caseInsensitiveCompare(host) != .orderedSame,
+                  !merged.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) else { continue }
+            merged.append(trimmed)
+        }
+        var copy = self
+        copy.learnedAddresses = Array(merged.prefix(Self.learnedAddressLimit))
+        return copy
     }
 }
 
