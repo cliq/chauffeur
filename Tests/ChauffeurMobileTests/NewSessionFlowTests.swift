@@ -119,6 +119,21 @@ final class NewSessionFlowTests: XCTestCase {
         XCTAssertTrue(LaunchSearch(query: "notes pricing", projects: projects).isEmpty)
     }
 
+    func testASuspendedProjectIsFoundByNameButNotItsCheckouts() throws {
+        let (model, _, _) = try fixture()
+        let projects = model.inventory?.projects ?? []
+        let research = try XCTUnwrap(projects.first { $0.name == "Research" })
+        let suspended: Set<UUID> = [research.id]
+
+        let byName = LaunchSearch(query: "research", projects: projects, suspendedProjectIDs: suspended)
+        XCTAssertEqual(byName.projects.map(\.id), [research.id])
+        XCTAssertTrue(byName.repositories.isEmpty)
+        XCTAssertTrue(byName.checkouts.isEmpty)
+
+        let unsuspended = LaunchSearch(query: "research", projects: projects)
+        XCTAssertFalse(unsuspended.repositories.isEmpty, "The fixture's Research project has a repository the search would otherwise list")
+    }
+
     func testAPlainFolderMatchesAsARepositoryOnly() throws {
         let (model, _, _) = try fixture()
         let search = LaunchSearch(query: "notes", projects: model.inventory?.projects ?? [])

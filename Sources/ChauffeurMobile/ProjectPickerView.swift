@@ -34,8 +34,8 @@ struct ProjectPickerView: View {
                     }
                 }
             } else {
-                // A suspended project's repositories and checkouts can't launch until it's restored.
-                LaunchSearchSections(model: model, search: LaunchSearch(query: query, projects: projects.filter { !model.isSuspended(projectID: $0.id) }), query: query)
+                let suspended = Set(projects.lazy.filter { model.isSuspended(projectID: $0.id) }.map(\.id))
+                LaunchSearchSections(model: model, search: LaunchSearch(query: query, projects: projects, suspendedProjectIDs: suspended), query: query)
             }
         }
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Projects, repositories, branches")

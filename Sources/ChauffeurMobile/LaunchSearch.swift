@@ -7,6 +7,9 @@ import ChauffeurRemoteProtocol
 /// Every word must appear somewhere in a result's project, repository, or checkout names. A
 /// repository also needs a word in its own name, and a checkout in its branch or folder, so a
 /// query naming only a project lists that project instead of everything inside it.
+///
+/// A suspended project still matches by name, so its restore can be found, but its
+/// repositories and checkouts are left out: nothing launches there until it's restored.
 struct LaunchSearch {
     struct Repository: Identifiable {
         let project: ProjectSummary
@@ -30,7 +33,7 @@ struct LaunchSearch {
 
     var isEmpty: Bool { projects.isEmpty && repositories.isEmpty && checkouts.isEmpty }
 
-    init(query: String, projects: [ProjectSummary]) {
+    init(query: String, projects: [ProjectSummary], suspendedProjectIDs: Set<UUID> = []) {
         let words = query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
         guard !words.isEmpty else { return }
         for project in projects where !project.archived {
@@ -38,6 +41,7 @@ struct LaunchSearch {
             if Self.matches(words, all: projectNames, any: projectNames) {
                 self.projects.append(project)
             }
+            if suspendedProjectIDs.contains(project.id) { continue }
             for folder in project.folders {
                 let folderNames = [folder.name, URL(fileURLWithPath: folder.path).lastPathComponent]
                 if Self.matches(words, all: projectNames + folderNames, any: folderNames) {
