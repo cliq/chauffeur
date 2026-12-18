@@ -364,6 +364,7 @@ public extension InventorySnapshot {
         }
         if !capabilities.contains(RemoteProtocol.keepAwake) { result.keepAwake = nil }
         if !capabilities.contains(RemoteProtocol.worktreeRemovalPrompt) { result.worktreeRemovalRequests = nil }
+        else if !capabilities.contains(RemoteProtocol.worktreeRemovalByOthers) { result.worktreeRemovalRequests?.removeAll { $0.askedByAnotherSession } }
         return result
     }
 }

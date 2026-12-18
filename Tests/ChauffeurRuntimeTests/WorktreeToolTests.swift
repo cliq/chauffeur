@@ -115,7 +115,10 @@ struct WorktreeToolTests {
         // The main checkout's session sees the worker blocking it.
         let fromMain = try await setup.callFromMain("chauffeur_preview_worktree_removal", ["worktreeID": setup.worktreeID])
         #expect(fromMain["yourCheckout"] == .bool(false) && fromMain["blockers"].array.compactMap(\.string).contains { $0.contains("must end first") })
-        #expect(await code { _ = try await setup.callFromMain("chauffeur_remove_worktree", ["worktreeID": setup.worktreeID, "discardChanges": .bool(true)]) } == "active_worktree")
+        // With nobody in Chauffeur to ask, removing a worktree another session uses is refused.
+        let mainOptions: [String: JSONValue] = ["worktreeID": setup.worktreeID, "discardChanges": .bool(true)]
+        let mainConfirmation = try #require(try await setup.callFromMain("chauffeur_preview_worktree_removal", mainOptions)["confirmation"].string)
+        #expect(await code { _ = try await setup.callFromMain("chauffeur_remove_worktree", mainOptions.merging(["confirmation": .string(mainConfirmation)]) { $1 }) } == "active_worktree")
         #expect(await code { _ = try await setup.callFromMain("chauffeur_preview_worktree_removal", [:]) } == "missing_worktree")
 
         // Removing your own worktree always needs a matching, fresh confirmation.
@@ -263,6 +266,73 @@ struct WorktreeToolTests {
         try await Task.sleep(for: RuntimeCoordinator.ownWorktreeRemovalDelay + .milliseconds(500))
         #expect(FileManager.default.fileExists(atPath: setup.path))
         #expect(await runtime.store.reload().sessions.first { $0.value.id == setup.worker.id }?.value.state.isLive == true)
+    }
+
+    @Test func anotherSessionRemovingAWorktreeInUseAsksTheUserToEndItsSession() async throws {
+        let setup = try await SelfRemovalFixture.make(branch: "tool/others"); defer { setup.cleanup() }
+        let runtime = setup.fixture.runtime
+        await runtime.snapshotSubscriberConnected()
+        let preview = try await setup.callFromMain("chauffeur_preview_worktree_removal", ["worktreeID": setup.worktreeID])
+        #expect(preview["blockers"].array.isEmpty && preview["asksUserToEndSessions"] == .bool(true))
+        #expect(preview["endsSessions"].array.compactMap(\.string) == [setup.worker.title])
+
+        let asked = try await setup.callFromMain("chauffeur_remove_worktree", ["worktreeID": setup.worktreeID])
+        #expect(asked["awaitingUser"] == .bool(true) && asked["endsYourSession"] == .bool(false) && asked["removed"] == .bool(false))
+        let request = try #require(try await removalRequests(runtime).first)
+        let main = try #require(await runtime.store.reload().sessions.first { $0.value.id != setup.worker.id && $0.value.worktreeID == nil }?.value)
+        #expect(request.sessionID == setup.worker.id && request.requesterTitle == main.title && request.askedByAnotherSession)
+        #expect(request.endingTitles == [setup.worker.title] && request.path == setup.path)
+        #expect(await runtime.store.reload().sessions.first { $0.value.id == setup.worker.id }?.value.state.isLive == true)
+
+        try await answer(runtime, request, approve: true)
+        try await waitUntil { await runtime.store.reload().worktrees.first { $0.value.id == request.worktreeID }?.value.registered == false }
+        #expect(!FileManager.default.fileExists(atPath: setup.path))
+        let sessions = await runtime.store.reload().sessions.map(\.value)
+        let worker = try #require(sessions.first { $0.id == setup.worker.id })
+        #expect(!worker.state.isLive && worker.error == nil)
+        #expect(sessions.first { $0.id == main.id }?.state.isLive == true)
+        #expect(try await removalRequests(runtime).isEmpty)
+    }
+
+    @Test func approvingEndsEverySessionUsingTheWorktree() async throws {
+        let setup = try await SelfRemovalFixture.make(branch: "tool/others-many"); defer { setup.cleanup() }
+        let runtime = setup.fixture.runtime
+        await runtime.snapshotSubscriberConnected()
+        var launch = setup.fixture.request; launch.retryKey = UUID(); launch.worktreeID = UUID(uuidString: setup.worktreeID.string ?? ""); launch.allowSharedCheckout = true
+        let second = try await runtime.launch(launch)
+
+        let asked = try await setup.callFromMain("chauffeur_remove_worktree", ["worktreeID": setup.worktreeID])
+        #expect(asked["endsSessions"].array.count == 2)
+        let request = try #require(try await removalRequests(runtime).first)
+        #expect(request.endingTitles.count == 2 && request.sessionID == setup.worker.id)
+
+        try await answer(runtime, request, approve: true)
+        try await waitUntil { await runtime.store.reload().worktrees.first { $0.value.id == request.worktreeID }?.value.registered == false }
+        #expect(!FileManager.default.fileExists(atPath: setup.path))
+        let sessions = await runtime.store.reload().sessions.map(\.value)
+        #expect(sessions.filter { $0.id == setup.worker.id || $0.id == second.id }.allSatisfy { !$0.state.isLive })
+        #expect(sessions.filter(\.state.isLive).count == 1)
+    }
+
+    @Test func decliningAnotherSessionsRemovalKeepsBothSessionsAndTheWorktree() async throws {
+        let setup = try await SelfRemovalFixture.make(branch: "tool/others-declined"); defer { setup.cleanup() }
+        let runtime = setup.fixture.runtime
+        await runtime.snapshotSubscriberConnected()
+        // Discarding work still needs the preview's confirmation before the user is asked.
+        FileManager.default.createFile(atPath: setup.path + "/scratch.txt", contents: Data("work".utf8))
+        #expect(await code { _ = try await setup.callFromMain("chauffeur_remove_worktree", ["worktreeID": setup.worktreeID]) } == "dirty_worktree")
+        #expect(try await removalRequests(runtime).isEmpty)
+        let options: [String: JSONValue] = ["worktreeID": setup.worktreeID, "discardChanges": .bool(true)]
+        let confirmation = try #require(try await setup.callFromMain("chauffeur_preview_worktree_removal", options)["confirmation"].string)
+        _ = try await setup.callFromMain("chauffeur_remove_worktree", options.merging(["confirmation": .string(confirmation)]) { $1 })
+        let request = try #require(try await removalRequests(runtime).first)
+        #expect(request.lost.contains { $0.contains("Uncommitted") })
+
+        try await answer(runtime, request, approve: false)
+        #expect(try await removalRequests(runtime).isEmpty)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(FileManager.default.fileExists(atPath: setup.path + "/scratch.txt"))
+        #expect(await runtime.store.reload().sessions.filter { $0.value.state.isLive }.count == 2)
     }
 
     private func removalRequests(_ runtime: RuntimeCoordinator) async throws -> [WorktreeRemovalRequest] {

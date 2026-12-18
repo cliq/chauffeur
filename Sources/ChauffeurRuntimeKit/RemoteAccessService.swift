@@ -401,13 +401,17 @@ public actor RemoteAccessService {
         }
     }
 
-    /// Whether a connected phone shows this session and can ask the user to let its agent remove
-    /// its own worktree. A phone that only lists the session, or an older build, doesn't count.
-    func canAskAboutWorktreeRemoval(sessionID: UUID) async -> Bool {
+    /// Whether a connected phone shows one of these sessions and can ask the user about removing a
+    /// worktree in use: an agent's own or, with `byAnotherSession`, one other sessions use. A phone
+    /// that only lists the sessions, or an older build, doesn't count.
+    func canAskAboutWorktreeRemoval(sessionIDs: [UUID], byAnotherSession: Bool = false) async -> Bool {
         let authenticated = connections.filter { connectionDevices[$0.key] != nil }.map(\.value)
-        for connection in authenticated where await connection.asksAboutWorktreeRemoval(sessionID: sessionID) { return true }
+        for connection in authenticated {
+            for sessionID in sessionIDs where await connection.asksAboutWorktreeRemoval(sessionID: sessionID, byAnotherSession: byAnotherSession) { return true }
+        }
         return false
     }
+    func canAskAboutWorktreeRemoval(sessionID: UUID) async -> Bool { await canAskAboutWorktreeRemoval(sessionIDs: [sessionID]) }
 
     private func broadcast(_ event: RemoteEvent) {
         for (id, connection) in connections where connectionDevices[id] != nil {

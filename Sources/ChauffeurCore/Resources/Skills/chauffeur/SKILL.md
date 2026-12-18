@@ -160,9 +160,13 @@ Don't remove a Chauffeur worktree with `git worktree remove`, `rm`, or by
 deleting its checked-out branch, even after its pull request merges. Another
 session may still be working there, and Chauffeur can't stop it or keep its
 conversation resumable once the folder is gone. Use the tools above: the
-preview names the sessions using the worktree under `blockers`, and removal
-refuses until they end. Clean up only when the user asks, and when a session
-blocks it, tell the user which one rather than working around it.
+preview names the other sessions using the worktree under `endsSessions`. While
+the Chauffeur app is open, or a phone shows one of them, removing it asks the
+user to end those sessions (`awaitingUser: true`); you keep running and aren't
+told the answer, so preview again later to see whether it went. Otherwise they
+appear under `blockers` and removal refuses until they end. Clean up only when
+the user asks, and when a session blocks it, tell the user which one rather
+than working around it.
 
 Each checkout can carry one note the user sees beside it in Chauffeur, often
 where to resume a parked worktree. `chauffeur_get_checkout_note` reads it and

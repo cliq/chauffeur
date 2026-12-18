@@ -129,6 +129,54 @@ struct WorktreeTests {
         #expect(try await git(repo.path, ["show-ref", "--verify", "refs/heads/main"]).status == 0)
     }
 
+    @Test func commitsMergedUpstreamOrSquashedThereAreNotCountedAsLost() async throws {
+        let root = URL(fileURLWithPath: "/tmp/chauffeur-upstream-merge-\(UUID())").resolvingSymlinksInPath()
+        let origin = root.appendingPathComponent("origin.git").path, repo = root.appendingPathComponent("repo").path, other = root.appendingPathComponent("other").path
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func git(_ path: String, _ args: [String]) async throws {
+            let result = try await ProcessRunner.run("/usr/bin/git", ["-C", path, "-c", "core.hooksPath=/dev/null", "-c", "commit.gpgsign=false", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"] + args)
+            try #require(result.status == 0, "git \(args.joined(separator: " ")): \(result.error)")
+        }
+        func commit(_ path: String, _ file: String, _ text: String) async throws {
+            try Data(text.utf8).write(to: URL(fileURLWithPath: path).appendingPathComponent(file))
+            try await git(path, ["add", file]); try await git(path, ["commit", "-m", "Write \(file)"])
+        }
+        try await git(root.path, ["init", "--bare", "-b", "main", origin])
+        try await git(root.path, ["clone", origin, repo])
+        try await commit(repo, "readme.txt", "start")
+        try await git(repo, ["push", "-u", "origin", "main"])
+        try await git(root.path, ["clone", origin, other])
+        // Three finished branches, pushed for review.
+        for (branch, files) in [("task/squashed", ["a.txt", "b.txt"]), ("task/picked", ["c.txt", "d.txt"]), ("task/merged", ["e.txt"])] {
+            try await git(repo, ["checkout", "-b", branch, "main"])
+            for file in files { try await commit(repo, file, file) }
+            try await git(repo, ["push", "origin", branch])
+        }
+        try await git(repo, ["checkout", "main"])
+        // Upstream lands them while the local main stays behind: squashed, one commit picked, and merged.
+        try await git(other, ["fetch", "origin"])
+        try await commit(other, "unrelated.txt", "elsewhere")
+        try await git(other, ["merge", "--squash", "origin/task/squashed"]); try await git(other, ["commit", "-m", "Squash task (#1)"])
+        try await git(other, ["cherry-pick", "origin/task/picked~1"])
+        try await git(other, ["merge", "--no-ff", "-m", "Merge task", "origin/task/merged"])
+        try await git(other, ["push", "origin", "main"])
+        try await git(other, ["push", "origin", "--delete", "task/squashed", "task/picked", "task/merged"])
+        try await git(repo, ["fetch", "--prune", "origin"])
+
+        let manager = WorktreeManager(root: root.appendingPathComponent("managed"))
+        #expect(await manager.unmergedCommits(at: repo, branch: "task/merged", base: "main") == 0)
+        #expect(await manager.unmergedCommits(at: repo, branch: "task/squashed", base: "main") == 2)
+        #expect(await manager.unmergedCommits(at: repo, branch: "task/squashed", base: "main", matchingChanges: true) == 0)
+        #expect(await manager.unmergedCommits(at: repo, branch: "task/picked", base: "main", matchingChanges: true) == 1)
+        // Deleting a branch accepts the same evidence.
+        await manager.deleteBranchIfUnused("task/squashed", repository: repo)
+        await manager.deleteBranchIfUnused("task/picked", repository: repo)
+        let squashed = try await ProcessRunner.run("/usr/bin/git", ["-C", repo, "show-ref", "--verify", "--quiet", "refs/heads/task/squashed"])
+        let picked = try await ProcessRunner.run("/usr/bin/git", ["-C", repo, "show-ref", "--verify", "--quiet", "refs/heads/task/picked"])
+        #expect(squashed.status != 0 && picked.status == 0)
+    }
+
     @Test func independentCheckoutsAndSafeRemoval() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("chauffeur-worktrees-\(UUID())")
         let repo = root.appendingPathComponent("répo space")

@@ -346,7 +346,7 @@ public actor WorktreeManager {
         let modules = Self.line(try await git(path, ["rev-parse", "--path-format=absolute", "--git-path", "modules"]))
         let force = discardChanges || !submodules.isEmpty || FileManager.default.fileExists(atPath: modules)
         _ = try await git(worktree.repositoryPath, ["worktree", "remove"] + (force ? ["--force"] : []) + ["--", path])
-        if !keepBranch { await deleteBranchIfUnused(entry.branch, repository: worktree.repositoryPath, force: forceDeleteBranch) }
+        if !keepBranch { await deleteBranchIfUnused(entry.branch, repository: worktree.repositoryPath, force: forceDeleteBranch, base: worktree.baseBranch) }
     }
     public func hasChanges(at path: String) async throws -> Bool {
         try await hasUncommittedChanges(at: path)
@@ -395,12 +395,47 @@ public actor WorktreeManager {
         let reference = Self.line(try await git(repository, ["rev-parse", "--symbolic-full-name", "--verify", "--quiet", "--end-of-options", ref]))
         return reference.hasPrefix("refs/heads/") ? String(reference.dropFirst("refs/heads/".count)) : nil
     }
-    /// Commits reachable from `branch` but not from `base`, or `nil` when either
-    /// branch is gone or they are the same branch.
-    public func unmergedCommits(at path: String, branch: String, base: String?) async -> Int? {
+    /// Commits reachable from `branch` but neither from `base` nor from its remote
+    /// branch (its upstream, or `origin/<base>`), so a local base that is behind
+    /// still counts what was merged upstream. With `matchingChanges`, commits whose
+    /// change is already there count as merged too: cherry-picked, rebased, or the
+    /// whole branch squash-merged. `nil` when either branch is gone or they are the same.
+    public func unmergedCommits(at path: String, branch: String, base: String?, matchingChanges: Bool = false) async -> Int? {
         guard let base, !branch.isEmpty, base != branch else { return nil }
-        guard let count = try? await git(path, ["rev-list", "--count", "--end-of-options", "refs/heads/\(base)..refs/heads/\(branch)"]) else { return nil }
-        return Int(count.trimmingCharacters(in: .whitespacesAndNewlines))
+        let head = "refs/heads/\(branch)"
+        let bases = await baseRefs(at: path, base: base)
+        guard !bases.isEmpty, let output = try? await git(path, ["rev-list", "--count", "--end-of-options", head] + bases.map { "^" + $0 }),
+              let count = Int(output.trimmingCharacters(in: .whitespacesAndNewlines)) else { return nil }
+        guard matchingChanges, count > 0 else { return count }
+        var fewest = count
+        for ref in bases {
+            if await isSquashMerged(at: path, head: head, into: ref) { return 0 }
+            // Commits on the branch whose patch the base lacks; merge commits always count.
+            if let picked = try? await git(path, ["rev-list", "--count", "--cherry-pick", "--right-only", "--end-of-options", "\(ref)...\(head)"]),
+               let remaining = Int(picked.trimmingCharacters(in: .whitespacesAndNewlines)) { fewest = min(fewest, remaining) }
+        }
+        return fewest
+    }
+    /// The base branch and its remote branch, each only when it exists.
+    private func baseRefs(at path: String, base: String) async -> [String] {
+        let local = "refs/heads/\(base)"
+        var refs: [String] = []
+        if (try? await git(path, ["rev-parse", "--verify", "--quiet", "--end-of-options", local])) != nil { refs.append(local) }
+        let upstream = (try? await git(path, ["for-each-ref", "--format=%(upstream)", "--end-of-options", local])).map(Self.line) ?? ""
+        let remote = upstream.hasPrefix("refs/remotes/") ? upstream : "refs/remotes/origin/\(base)"
+        if (try? await git(path, ["rev-parse", "--verify", "--quiet", "--end-of-options", remote])) != nil { refs.append(remote) }
+        return refs
+    }
+    /// Whether `ref` holds a commit making the same change as everything `head` added since they
+    /// diverged, as a squash merge does. Writes one unreferenced commit object to compare patches.
+    private func isSquashMerged(at path: String, head: String, into ref: String) async -> Bool {
+        guard let base = try? Self.line(await git(path, ["merge-base", "--end-of-options", ref, head])),
+              let tree = try? Self.line(await git(path, ["rev-parse", "--verify", "--end-of-options", "\(head)^{tree}"])),
+              let baseTree = try? Self.line(await git(path, ["rev-parse", "--verify", "--end-of-options", "\(base)^{tree}"])),
+              tree != baseTree,
+              let squash = try? Self.line(await git(path, ["-c", "user.name=Chauffeur", "-c", "user.email=chauffeur@localhost", "commit-tree", tree, "-p", base, "-m", "Squash check"])),
+              let cherry = try? await git(path, ["cherry", ref, squash, base]) else { return false }
+        return cherry.split(separator: "\n").first?.hasPrefix("-") == true
     }
     /// Which remote branch holds this checkout's branch and how many commits it
     /// lacks. The configured upstream wins; otherwise any remote branch that
@@ -433,18 +468,25 @@ public actor WorktreeManager {
         }
         return entries
     }
-    /// Deletes a branch no checkout uses once no other branch needs its
-    /// commits. `force` skips the commit check, discarding commits only it holds.
-    public func deleteBranchIfUnused(_ branch: String, repository: String, force: Bool = false) async {
+    /// Deletes a branch no checkout uses once no other branch needs its commits,
+    /// or once `base` (by default the main checkout's branch) or its remote branch
+    /// holds their changes, as `unmergedCommits` with `matchingChanges` counts them.
+    /// `force` skips the commit check, discarding commits only it holds.
+    public func deleteBranchIfUnused(_ branch: String, repository: String, force: Bool = false, base: String? = nil) async {
         guard !branch.isEmpty else { return } // Detached HEAD.
         let reference = "refs/heads/" + branch
         do {
             let commit = Self.line(try await git(repository, ["rev-parse", "--verify", reference]))
+            let checkouts = try await inventory(at: repository)
             if !force {
                 let unique = try await git(repository, ["rev-list", "--count", commit, "--not", "--exclude=" + branch, "--branches"])
-                guard unique.trimmingCharacters(in: .whitespacesAndNewlines) == "0" else { return }
+                if unique.trimmingCharacters(in: .whitespacesAndNewlines) != "0" {
+                    let mainBranch = checkouts.first?.branch ?? ""
+                    let merged = await unmergedCommits(at: repository, branch: branch, base: base ?? (mainBranch.isEmpty ? nil : mainBranch), matchingChanges: true)
+                    guard merged == 0 else { return }
+                }
             }
-            guard try await !inventory(at: repository).contains(where: { $0.branch == branch }) else { return }
+            guard !checkouts.contains(where: { $0.branch == branch }) else { return }
             // Compare-and-delete preserves a branch advanced during the check.
             _ = try await git(repository, ["update-ref", "-d", reference, commit])
         } catch {

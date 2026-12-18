@@ -79,10 +79,11 @@ actor RemoteClientConnection: RemoteConnectionHandle {
         }
     }
 
-    /// True when this client shows the session's terminal and can ask the user to let its agent
-    /// remove its own worktree.
-    func asksAboutWorktreeRemoval(sessionID: UUID) -> Bool {
+    /// True when this client shows the session's terminal and can ask the user to let an agent
+    /// remove its own worktree or, with `byAnotherSession`, end the session to remove its worktree.
+    func asksAboutWorktreeRemoval(sessionID: UUID, byAnotherSession: Bool = false) -> Bool {
         !closed && deviceID != nil && attachments[sessionID] != nil && clientCapabilities.contains(RemoteProtocol.worktreeRemovalPrompt)
+            && (!byAnotherSession || clientCapabilities.contains(RemoteProtocol.worktreeRemovalByOthers))
     }
 
     /// Whether this phone can make an HTTP request for the session's agent: it must control the

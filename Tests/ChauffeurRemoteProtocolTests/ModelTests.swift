@@ -51,6 +51,18 @@ struct ModelTests {
         #expect(try RemoteJSON.decode(InventorySnapshot.self, from: oldJSON).keepAwake == nil)
     }
 
+    @Test func removalsAskedByAnotherSessionReachOnlyClientsThatWordThem() throws {
+        let own = WorktreeRemovalRequest(sessionID: UUID(), sessionTitle: "Agent", worktreeID: UUID(), path: "/repo/.worktrees/a", branch: "a", branchOutcome: nil, lost: [])
+        let others = WorktreeRemovalRequest(sessionID: UUID(), sessionTitle: "Worker", requesterTitle: "Main", worktreeID: UUID(), path: "/repo/.worktrees/b", branch: "b", branchOutcome: nil, lost: [])
+        let inventory = InventorySnapshot(revision: 1, hostName: "Mac", generatedAt: Date(timeIntervalSince1970: 4_000), worktreeRemovalRequests: [own, others])
+        #expect(RemoteProtocol.capabilities.contains(RemoteProtocol.worktreeRemovalByOthers))
+        #expect(inventory.compatible(withClientCapabilities: RemoteProtocol.capabilities).worktreeRemovalRequests == [own, others])
+        #expect(inventory.compatible(withClientCapabilities: [RemoteProtocol.worktreeRemovalPrompt]).worktreeRemovalRequests == [own])
+        #expect(others.endingTitles == ["Worker"] && !own.askedByAnotherSession)
+        let decoded = try RemoteJSON.decode(WorktreeRemovalRequest.self, from: RemoteJSON.encode(others))
+        #expect(decoded.requesterTitle == "Main" && decoded.askedByAnotherSession)
+    }
+
     @Test func worktreeRemovalRequestsAreCapabilityGatedAndOptionalFromOlderMacs() throws {
         let request = WorktreeRemovalRequest(sessionID: UUID(), sessionTitle: "Agent", worktreeID: UUID(), path: "/repo/.worktrees/a", branch: "a",
                                              branchOutcome: "Branch a is kept.", lost: ["1 commit not pushed"], requestedAt: Date(timeIntervalSince1970: 10))

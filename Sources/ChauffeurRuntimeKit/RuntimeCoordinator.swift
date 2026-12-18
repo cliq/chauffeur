@@ -1248,7 +1248,7 @@ public actor RuntimeCoordinator {
             }
         }
         if !deletedCheckout, !keepBranch, let branch = entry?.branch ?? records.first?.value.branch {
-            await worktrees.deleteBranchIfUnused(branch, repository: folder.canonicalPath, force: forceDeleteBranch)
+            await worktrees.deleteBranchIfUnused(branch, repository: folder.canonicalPath, force: forceDeleteBranch, base: records.first?.value.baseBranch)
         }
         for session in affected {
             try await ledger.forget(sessionID: session.id)
@@ -1292,7 +1292,7 @@ public actor RuntimeCoordinator {
         result.hasChanges = !changedFiles.isEmpty
         let mainBranch = inventory.first?.branch ?? ""
         result.baseBranch = recordedBase ?? (mainBranch.isEmpty ? nil : mainBranch)
-        result.unmergedCommits = await worktrees.unmergedCommits(at: path, branch: entry.branch, base: result.baseBranch)
+        result.unmergedCommits = await worktrees.unmergedCommits(at: path, branch: entry.branch, base: result.baseBranch, matchingChanges: true)
         (result.remoteBranch, result.unpushedCommits) = await worktrees.remoteStatus(at: path)
         let submodules = try await worktrees.submodules(at: path, mainCheckout: folder.canonicalPath)
         result.submodules = submodules.isEmpty ? nil : submodules
@@ -1521,7 +1521,13 @@ public actor RuntimeCoordinator {
         let items = preview.items(branch: branch, finishedSessions: 0, checkoutMissing: false, deletingBranch: check.deletesBranch)
         let own = check.users.contains { $0.id == caller.sessionID }
         let others = check.users.filter { $0.id != caller.sessionID }
-        var blockers = others.map { "“\($0.title)” is using this worktree and must end first" }
+        var asksToEnd = false
+        if !others.isEmpty { asksToEnd = await canAskAboutWorktreeRemoval(sessionIDs: [caller.sessionID] + others.map(\.id), byAnotherSession: true) }
+        var blockers = asksToEnd ? [] : others.map { "“\($0.title)” is using this worktree and must end first" }
+        var notes = items.filter { $0.severity == .note }.map(\.text)
+        if asksToEnd {
+            notes.append("\(Self.quotedList(others.map(\.title))) \(others.count == 1 ? "is" : "are") using this worktree: removing it asks the user to end \(others.count == 1 ? "that session" : "them") first. If they decline, the worktree stays.")
+        }
         if preview.requiresDiscard && !discardChanges { blockers.append("Uncommitted files or submodule commits would be lost: pass discardChanges=true to remove anyway") }
         if own, sessions[caller.sessionID]?.parentID != nil { blockers.append("Delegated workers can't remove their own worktree: report your result, and your coordinator removes it") }
         if worktreesPendingRemoval.contains(stored.value.id) { blockers.append("This worktree is already being removed") }
@@ -1546,7 +1552,8 @@ public actor RuntimeCoordinator {
             "yourCheckout": .bool(own), "endsYourSession": .bool(own),
             "lost": .array(items.filter { $0.severity == .loss }.map { .string($0.text) }),
             "safe": .array(items.filter { $0.severity == .safe }.map { .string($0.text) }),
-            "notes": .array(items.filter { $0.severity == .note }.map { .string($0.text) }),
+            "notes": .array(notes.map(JSONValue.string)),
+            "endsSessions": .array(others.map { .string($0.title) }), "asksUserToEndSessions": .bool(asksToEnd),
             "branchOutcome": .string(branchOutcome),
             "changedFiles": .array(files.prefix(50).map(JSONValue.string)), "changedFileCount": .number(Double(files.count)),
             "blockers": .array(blockers.map(JSONValue.string)),
@@ -1567,10 +1574,6 @@ public actor RuntimeCoordinator {
         let check = try await checkWorktreeRemoval(stored, in: snapshot, branchRemoval: branchRemoval, discardChanges: discardChanges)
         let own = check.users.contains { $0.id == caller.sessionID }
         let others = check.users.filter { $0.id != caller.sessionID }
-        if let other = others.first {
-            throw ChauffeurError("active_worktree", others.count == 1 ? "“\(other.title)” is using this worktree. It must end first"
-                                 : "\(others.count) sessions, including “\(other.title)”, are using this worktree. They must end first", path: stored.value.path)
-        }
         if own || discardChanges || branchRemoval == .always {
             guard let confirmation = arguments["confirmation"].string else {
                 throw ChauffeurError("confirmation_required", "Call chauffeur_preview_worktree_removal with the same options, tell the user what would be lost, then pass its confirmation")
@@ -1585,18 +1588,41 @@ public actor RuntimeCoordinator {
         }
         let result: [String: JSONValue] = ["worktreeID": .string(worktreeID.uuidString), "path": .string(stored.value.path),
                                            "branch": check.entry.branch.isEmpty ? .null : .string(check.entry.branch)]
-        if own {
-            guard let session = sessions[caller.sessionID], session.parentID == nil else {
-                throw ChauffeurError("delegated_worker", "Delegated workers can't remove their own worktree. Report your result; your coordinator removes it after closing you")
+        if own, sessions[caller.sessionID]?.parentID != nil {
+            throw ChauffeurError("delegated_worker", "Delegated workers can't remove their own worktree. Report your result; your coordinator removes it after closing you")
+        }
+        if let other = others.first {
+            // Ending someone else's session always needs the user, so with nobody to ask it is refused.
+            let ending = others + check.users.filter { $0.id == caller.sessionID }
+            guard await canAskAboutWorktreeRemoval(sessionIDs: [caller.sessionID] + ending.map(\.id), byAnotherSession: true) else {
+                let using = others.count == 1 ? "“\(other.title)” is using this worktree. It must end first"
+                    : "\(others.count) sessions, including “\(other.title)”, are using this worktree. They must end first"
+                throw ChauffeurError("active_worktree", using + ". Chauffeur asks the user to end them only while its app is open or a phone shows one of them", path: stored.value.path)
             }
+            let request = WorktreeRemovalRequest(sessionID: other.id, sessionTitle: other.title, requesterTitle: sessions[caller.sessionID]?.title ?? "An agent",
+                                                 endingSessionTitles: ending.count > 1 ? ending.map(\.title) : nil, worktreeID: worktreeID, path: stored.value.path,
+                                                 branch: check.entry.branch.isEmpty ? nil : check.entry.branch, branchOutcome: Self.userBranchOutcome(check), lost: Self.lostItems(check))
+            // Keyed by the session it ends, so it goes when that session ends, and asking again replaces it.
+            worktreeRemovalRequests[other.id] = PendingWorktreeRemoval(request: request, endingSessionIDs: ending.map(\.id), branchRemoval: branchRemoval,
+                                                                       discardChanges: discardChanges, confirmation: check.confirmation)
+            announceChange()
+            let names = Self.quotedList(others.map(\.title))
+            let message = own
+                ? "Chauffeur is asking the user to confirm ending \(names) and your session to remove the worktree. If they approve, those sessions and yours end and the worktree is removed; if they decline, everything keeps running and the worktree stays. You are not told the answer. Finish talking to the user now and start no further work until they answer."
+                : "Chauffeur is asking the user to confirm ending \(names) to remove the worktree. If they approve, \(others.count == 1 ? "that session ends" : "those sessions end") and the worktree is removed; if they decline, the worktree stays. You keep running and are not told the answer: preview the removal again later to see whether the worktree is gone."
+            return .object(result.merging(["removed": .bool(false), "scheduled": .bool(false), "awaitingUser": .bool(true), "endsYourSession": .bool(own),
+                                           "endsSessions": .array(others.map { .string($0.title) }), "message": .string(message)]) { $1 })
+        }
+        if own {
+            guard let session = sessions[caller.sessionID] else { throw ChauffeurError("missing_session", "Your session is not running") }
             // With neither the app open nor a phone showing the session there is nobody to ask, so the removal goes ahead.
             if settings.confirmOwnWorktreeRemoval, await canAskAboutWorktreeRemoval(sessionID: session.id) {
                 let request = WorktreeRemovalRequest(sessionID: session.id, sessionTitle: session.title, worktreeID: worktreeID, path: stored.value.path,
                                                      branch: check.entry.branch.isEmpty ? nil : check.entry.branch, branchOutcome: Self.userBranchOutcome(check),
-                                                     lost: check.preview.items(branch: check.entry.branch, finishedSessions: 0, checkoutMissing: false, deletingBranch: check.deletesBranch)
-                                                         .filter { $0.severity == .loss }.map(\.text))
+                                                     lost: Self.lostItems(check))
                 // Asking again replaces the earlier request.
-                worktreeRemovalRequests[session.id] = PendingWorktreeRemoval(request: request, branchRemoval: branchRemoval, discardChanges: discardChanges, confirmation: check.confirmation)
+                worktreeRemovalRequests[session.id] = PendingWorktreeRemoval(request: request, endingSessionIDs: [session.id], branchRemoval: branchRemoval,
+                                                                             discardChanges: discardChanges, confirmation: check.confirmation)
                 announceChange()
                 return .object(result.merging(["removed": .bool(false), "scheduled": .bool(false), "awaitingUser": .bool(true), "endsYourSession": .bool(true),
                                                "message": .string("Chauffeur is asking the user to confirm. If they approve, your session ends and the worktree is removed; if they decline, you keep running and the worktree stays. You are not told the answer. Finish talking to the user now and start no further work until they answer.")]) { $1 })
@@ -1605,7 +1631,7 @@ public actor RuntimeCoordinator {
             guard !worktreesPendingRemoval.contains(worktreeID) else { throw ChauffeurError("worktree_busy", "This worktree is already being removed") }
             worktreesPendingRemoval.insert(worktreeID)
             let confirmation = check.confirmation
-            Task { await self.finishOwnWorktreeRemoval(sessionID: caller.sessionID, worktreeID: worktreeID, branchRemoval: branchRemoval, discardChanges: discardChanges, confirmation: confirmation) }
+            Task { await self.finishWorktreeRemoval(endingSessionIDs: [caller.sessionID], worktreeID: worktreeID, branchRemoval: branchRemoval, discardChanges: discardChanges, confirmation: confirmation) }
             return .object(result.merging(["removed": .bool(false), "scheduled": .bool(true), "endsYourSession": .bool(true),
                                            "message": .string("Your session ends in a few seconds; the worktree is removed once it has stopped. Start no further work.")]) { $1 })
         }
@@ -1617,9 +1643,23 @@ public actor RuntimeCoordinator {
 
     private struct PendingWorktreeRemoval {
         var request: WorktreeRemovalRequest
+        /// Every session approving it ends, the request's `sessionID` first.
+        var endingSessionIDs: [UUID]
         var branchRemoval: BranchRemoval
         var discardChanges: Bool
         var confirmation: String
+    }
+
+    private static func lostItems(_ check: WorktreeRemovalCheck) -> [String] {
+        check.preview.items(branch: check.entry.branch, finishedSessions: 0, checkoutMissing: false, deletingBranch: check.deletesBranch)
+            .filter { $0.severity == .loss }.map(\.text)
+    }
+
+    /// “A”, “A” and “B”, or “A”, “B” and “C”.
+    static func quotedList(_ titles: [String]) -> String {
+        let quoted = titles.map { "“\($0)”" }
+        guard let last = quoted.last, quoted.count > 1 else { return quoted.first ?? "" }
+        return quoted.dropLast().joined(separator: ", ") + " and " + last
     }
 
     /// What happens to the branch, in the terms `deleteBranchIfUnused` decides it.
@@ -1644,14 +1684,17 @@ public actor RuntimeCoordinator {
     }
 
     private func canAskAboutWorktreeRemoval(sessionID: UUID) async -> Bool {
+        await canAskAboutWorktreeRemoval(sessionIDs: [sessionID])
+    }
+    private func canAskAboutWorktreeRemoval(sessionIDs: [UUID], byAnotherSession: Bool = false) async -> Bool {
         if snapshotSubscribers > 0 { return true }
-        return await remoteAccess?.canAskAboutWorktreeRemoval(sessionID: sessionID) ?? false
+        return await remoteAccess?.canAskAboutWorktreeRemoval(sessionIDs: sessionIDs, byAnotherSession: byAnotherSession) ?? false
     }
 
     func snapshotSubscriberConnected() { snapshotSubscribers += 1 }
     func snapshotSubscriberDisconnected() { snapshotSubscribers = max(0, snapshotSubscribers - 1) }
 
-    /// The user's answer to an agent removing its own worktree. Approving ends the session and
+    /// The user's answer to an agent removing a worktree in use. Approving ends the sessions using it and
     /// removes the worktree as if the agent had not asked; an answer to a request that is gone does nothing.
     private func answerWorktreeRemoval(requestID: UUID, approve: Bool) async throws {
         guard let pending = pendingWorktreeRemovalRequests().first(where: { $0.id == requestID }).flatMap({ worktreeRemovalRequests[$0.sessionID] }) else { return }
@@ -1664,8 +1707,8 @@ public actor RuntimeCoordinator {
         worktreesPendingRemoval.insert(request.worktreeID)
         do { try await confirmApprovedRemoval(pending) }
         catch { worktreesPendingRemoval.remove(request.worktreeID); throw error }
-        Task { await self.finishOwnWorktreeRemoval(sessionID: request.sessionID, worktreeID: request.worktreeID, branchRemoval: pending.branchRemoval,
-                                                   discardChanges: pending.discardChanges, confirmation: pending.confirmation, delay: .zero) }
+        Task { await self.finishWorktreeRemoval(endingSessionIDs: pending.endingSessionIDs, worktreeID: request.worktreeID, branchRemoval: pending.branchRemoval,
+                                                discardChanges: pending.discardChanges, confirmation: pending.confirmation, delay: .zero) }
     }
 
     /// Checks again before ending the session, so it isn't ended for a removal that would be refused.
@@ -1676,7 +1719,7 @@ public actor RuntimeCoordinator {
             throw ChauffeurError("missing_worktree", "The worktree is no longer registered. “\(request.sessionTitle)” keeps running")
         }
         let check = try await checkWorktreeRemoval(stored, in: snapshot, branchRemoval: pending.branchRemoval, discardChanges: pending.discardChanges)
-        if let other = check.users.first(where: { $0.id != request.sessionID }) {
+        if let other = check.users.first(where: { !pending.endingSessionIDs.contains($0.id) }) {
             throw ChauffeurError("active_worktree", "“\(other.title)” started using the worktree, so it was kept and “\(request.sessionTitle)” keeps running")
         }
         guard check.confirmation == pending.confirmation else {
@@ -1687,14 +1730,14 @@ public actor RuntimeCoordinator {
         }
     }
 
-    /// Ends the session, then removes its worktree if nothing changed since it confirmed.
-    private func finishOwnWorktreeRemoval(sessionID: UUID, worktreeID: UUID, branchRemoval: BranchRemoval, discardChanges: Bool, confirmation: String,
-                                          delay: Duration = RuntimeCoordinator.ownWorktreeRemovalDelay) async {
+    /// Ends the sessions, then removes their worktree if nothing changed since it was confirmed.
+    private func finishWorktreeRemoval(endingSessionIDs: [UUID], worktreeID: UUID, branchRemoval: BranchRemoval, discardChanges: Bool, confirmation: String,
+                                       delay: Duration = RuntimeCoordinator.ownWorktreeRemovalDelay) async {
         defer { worktreesPendingRemoval.remove(worktreeID) }
         if delay > .zero { try? await Task.sleep(for: delay) }
         do {
-            if sessions[sessionID]?.state.isLive == true { try await stopGracefully(sessionID) }
-            guard sessions[sessionID]?.state.isLive != true else { throw ChauffeurError("stop_failed", "The session did not stop") }
+            for sessionID in endingSessionIDs where sessions[sessionID]?.state.isLive == true { try await stopGracefully(sessionID) }
+            guard !endingSessionIDs.contains(where: { sessions[$0]?.state.isLive == true }) else { throw ChauffeurError("stop_failed", "The session did not stop") }
             let snapshot = await store.reload()
             guard let stored = snapshot.worktrees.first(where: { $0.value.id == worktreeID && $0.value.registered }) else { return }
             let check = try await checkWorktreeRemoval(stored, in: snapshot, branchRemoval: branchRemoval, discardChanges: discardChanges)
@@ -1706,11 +1749,13 @@ public actor RuntimeCoordinator {
             rescanWorktrees()
         } catch {
             record((error as? ChauffeurError) ?? ChauffeurError("worktree_removal_failed", error.localizedDescription))
-            // The session has ended, so its record is where the user sees why the worktree stayed.
-            guard var session = sessions[sessionID], !session.state.isLive else { return }
+            // The sessions have ended, so their records are where the user sees why the worktree stayed.
             let reason = (error as? ChauffeurError)?.message ?? error.localizedDescription
-            session.error = "Its worktree was kept: \(reason)"
-            try? await persist(session)
+            for sessionID in endingSessionIDs {
+                guard var session = sessions[sessionID], !session.state.isLive else { continue }
+                session.error = "Its worktree was kept: \(reason)"
+                try? await persist(session)
+            }
         }
     }
 
