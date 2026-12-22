@@ -475,7 +475,7 @@ final class MobileAppModel {
             connectError = "That session is no longer available on \(hostName ?? "this Mac")."
             Self.dismissKeyboard()
             pendingTerminalPush = nil
-            path = [.sessions]
+            Self.afterClosingSearch { [self] in path = [.sessions] }
             return
         }
         connectError = nil
@@ -548,23 +548,24 @@ final class MobileAppModel {
             retryAttachAfterTransition()
             return
         }
-        // From deeper in the stack (the new-session steps), swapping it for `[.sessions, .terminal]`
-        // in one animated change can leave the phone's NavigationStack showing the old top screen
-        // while the path already says terminal. Drop back to the list without animation first, then
-        // push the terminal once that has landed.
-        var transaction = Transaction()
-        transaction.disablesAnimations = true
-        withTransaction(transaction) { path = [.sessions] }
+        // From deeper in the stack (the new-session steps), drop back to the list without animation
+        // first, then push the terminal once that has landed.
         let push = UUID()
         pendingTerminalPush = push
-        Task {
-            try? await Task.sleep(for: .milliseconds(Self.terminalPushDelayMilliseconds))
-            // A Mac switch, a link or another tap may have moved on in the meantime.
-            guard pendingTerminalPush == push, path == [.sessions], selectedTab == id else { return }
-            pendingTerminalPush = nil
-            path.append(.terminal)
-            retryAttachAfterTransition()
-            await attachSelectedTerminalIfNeeded()
+        Self.afterClosingSearch { [self] in
+            guard pendingTerminalPush == push else { return }
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) { path = [.sessions] }
+            Task {
+                try? await Task.sleep(for: .milliseconds(Self.terminalPushDelayMilliseconds))
+                // A Mac switch, a link or another tap may have moved on in the meantime.
+                guard pendingTerminalPush == push, path == [.sessions], selectedTab == id else { return }
+                pendingTerminalPush = nil
+                path.append(.terminal)
+                retryAttachAfterTransition()
+                await attachSelectedTerminalIfNeeded()
+            }
         }
     }
 
@@ -589,6 +590,23 @@ final class MobileAppModel {
             guard let windowScene = scene as? UIWindowScene else { continue }
             for window in windowScene.windows { window.endEditing(true) }
         }
+    }
+
+    /// Runs `change` once no screen in the stack has a search open; right away when none has.
+    /// Picking a search result pushes over the search without ending it, and on iOS 26 UIKit ignores
+    /// a stack change that removes a screen still presenting one: the old screens then stay behind,
+    /// blank, under the new one. The search counts as presented until its dismissal completes.
+    private static func afterClosingSearch(_ change: @escaping () -> Void) {
+        func search(in controller: UIViewController) -> UISearchController? {
+            if let search = controller.presentedViewController as? UISearchController { return search }
+            return controller.children.lazy.compactMap { search(in: $0) }.first
+        }
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+        guard let open = windows.lazy.compactMap({ $0.rootViewController.flatMap { search(in: $0) } }).first else {
+            change()
+            return
+        }
+        open.dismiss(animated: false, completion: change)
     }
 
     /// Switching detaches the previous tab and attaches the new one; processes keep running.
