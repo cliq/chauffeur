@@ -258,6 +258,11 @@ struct RemoteHostSessionTests {
         #expect(!session.isSessionRenameSupported)
         await #expect(throws: RemoteClientError.self) { try await session.renameSession(UUID(), title: "New") }
         #expect(factory.hosts[0].requests(ofKind: "renameSession").isEmpty)
+        #expect(!session.isWorktreeChangesSupported)
+        await #expect(throws: RemoteClientError.self) {
+            _ = try await session.worktreeChanges(WorktreeChangesRequest(projectID: UUID(), folderID: UUID(), path: "/repo", query: .history(olderLimit: 10)))
+        }
+        #expect(factory.hosts[0].requests(ofKind: "readWorktreeChanges").isEmpty)
         #expect(!session.isProjectSuspensionSupported)
         await #expect(throws: RemoteClientError.self) { _ = try await session.suspendPlan(projectID: UUID()) }
         await #expect(throws: RemoteClientError.self) { _ = try await session.restoreProject(UUID(), sessionIDs: []) }
@@ -305,6 +310,20 @@ struct RemoteHostSessionTests {
         guard case .renameSession(let rename) = request.operation else { Issue.record("Missing renameSession"); return }
         #expect(rename.sessionID == id && rename.title == "Review fixes")
         #expect(factory.hosts[0].requests(ofKind: "listInventory").count > inventoryRequests)
+    }
+
+    @Test func worktreeChangesSendsTheVersionThePhoneHasAndReturnsTheReply() async throws {
+        let (session, factory) = makeSession()
+        await session.connect()
+        defer { session.disconnect() }
+        #expect(session.isWorktreeChangesSupported)
+        var request = WorktreeChangesRequest(projectID: UUID(), folderID: UUID(), path: "/repo", query: .history(olderLimit: 10))
+        let first = try await session.worktreeChanges(request)
+        #expect(first.content == .history(WorktreeHistory()))
+        request.knownVersion = first.version
+        #expect(try await session.worktreeChanges(request).content == nil)
+        guard case .readWorktreeChanges(let sent) = factory.hosts[0].requests(ofKind: "readWorktreeChanges").last?.operation else { Issue.record("Missing request"); return }
+        #expect(sent == request)
     }
 
     @Test func suspendingSendsConsentForBusyAgentsAndRestoreSendsTheChosenSessions() async throws {

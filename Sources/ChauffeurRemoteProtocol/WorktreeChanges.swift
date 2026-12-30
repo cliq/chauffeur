@@ -1,5 +1,8 @@
 import Foundation
 
+// What the Changes views on the Mac and the iPhone show. The runtime reads it from Git and sends it
+// to both, so these types are part of the remote protocol: a field added later must be optional.
+
 /// One commit as the Changes view lists it.
 public struct CommitSummary: Codable, Equatable, Sendable, Identifiable {
     public struct Ref: Codable, Equatable, Sendable, Hashable {
@@ -65,6 +68,8 @@ public struct WorktreeHistory: Codable, Equatable, Sendable {
     /// Commits already in the base, or all of them when there is no base.
     public var olderCommits: [CommitSummary] = []
     public var hasMoreOlder = false
+    /// Set when commits were left out to fit a reply to a phone, so asking for more would not list them.
+    public var isCut: Bool?
     /// Listed commits no remote branch holds; empty when there are no remote branches.
     public var unpushed: Set<String> = []
     /// Files with changes to commit; a changed submodule counts once.
@@ -94,7 +99,7 @@ public struct ChangedFile: Codable, Equatable, Hashable, Sendable, Identifiable 
     public var untracked = false
     /// Staged, but undone again on disk, so it shows what is staged.
     public var staged = false
-    /// Changes whenever the file on disk is written, even when its counts stay the same.
+    /// Changes whenever the file on disk is written, or what is staged of it, even when its counts stay the same.
     public var stamp: String?
     /// The submodule holding the file, relative to the checkout.
     public var repository: String?
@@ -114,8 +119,13 @@ public struct SubmoduleChange: Codable, Equatable, Hashable, Sendable {
         public var sha: String
         public var author: String
         public var subject: String
+        public var date: Date?
+        /// Whether no remote branch of the submodule holds it; `nil` when it has no remote branches.
+        public var unpushed: Bool?
         public var id: String { sha }
-        public init(sha: String, author: String, subject: String) { self.sha = sha; self.author = author; self.subject = subject }
+        public init(sha: String, author: String, subject: String, date: Date? = nil, unpushed: Bool? = nil) {
+            self.sha = sha; self.author = author; self.subject = subject; self.date = date; self.unpushed = unpushed
+        }
     }
     public var from: String?
     public var to: String?
@@ -226,5 +236,27 @@ public struct ParsedDiff: Equatable, Sendable {
         }
         guard let old = range(parts[1]), let new = range(parts[2]) else { return nil }
         return (old.0, old.1, new.0, new.1)
+    }
+}
+
+public enum ChangesText {
+    public static func count(_ value: Int, _ noun: String) -> String { "\(value) \(noun)\(value == 1 ? "" : "s")" }
+}
+
+extension ParsedDiff {
+    public var summary: String {
+        ([ChangesText.count(hunks, "chunk"), ChangesText.count(additions, "insertion"), ChangesText.count(deletions, "deletion")] + (modeChange.map { ["mode \($0)"] } ?? [])).joined(separator: ", ")
+    }
+}
+
+extension SubmoduleChange {
+    public func summary(removed: Bool) -> String {
+        func short(_ sha: String?) -> String { sha.map { String($0.prefix(8)) } ?? "none" }
+        if removed { return "Submodule removed, was at \(short(from))" }
+        var parts = [from == nil ? "Submodule added at \(short(to))" : from == to ? "Submodule at \(short(to))" : "Submodule \(short(from)) → \(short(to))"]
+        if commitCount > 0 { parts.append(ChangesText.count(commitCount, "new commit")) }
+        if droppedCommits > 0 { parts.append("\(ChangesText.count(droppedCommits, "commit")) no longer included") }
+        if hasUncommittedChanges { parts.append("uncommitted changes") }
+        return parts.joined(separator: ", ")
     }
 }

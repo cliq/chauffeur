@@ -91,6 +91,12 @@ struct SessionTerminalView: View {
                             model.path.append(.progress(sessionID: sessionID))
                         }
                         .accessibilityIdentifier("terminal-progress")
+                        if let session = model.session(sessionID), let review = model.review(of: session) {
+                            Button("Changes", systemImage: "arrow.triangle.pull") {
+                                model.path.append(.changes(review))
+                            }
+                            .accessibilityIdentifier("terminal-changes")
+                        }
                         if model.documentsAreSupported {
                             Button("Documents", systemImage: "doc.text") {
                                 model.path.append(.documents(sessionID: sessionID))

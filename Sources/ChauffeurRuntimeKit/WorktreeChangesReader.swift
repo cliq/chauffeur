@@ -1,5 +1,6 @@
 import Foundation
 import ChauffeurCore
+import ChauffeurRemoteProtocol
 
 /// Reads a checkout's commits and diffs for review, following changed submodules into
 /// their own repositories. It takes no locks and changes no files, refs or index. Git
@@ -184,6 +185,7 @@ struct WorktreeChangesReader: Sendable {
                 var file = ChangedFile(path: prefix + name, status: Self.status(parts[4]))
                 file.oldPath = renamed ? prefix + first : nil
                 file.repository = repository; file.from = from; file.to = to; file.staged = staged
+                if staged { file.stamp = String(parts[3]) }
                 if parts[0] == "160000" || parts[1] == "160000" {
                     func object(_ mode: Substring, _ sha: Substring) -> String? { mode == "160000" && sha.contains { $0 != "0" } ? String(sha) : nil }
                     file.submodule = SubmoduleChange(from: object(parts[0], parts[2]), to: object(parts[1], parts[3]))
@@ -228,9 +230,18 @@ struct WorktreeChangesReader: Sendable {
         }
         if let to = change.to, from != to {
             let output = try await git(directory, ["log", "-z", "--no-show-signature", "--no-color", "--topo-order", "--encoding=UTF-8", "--max-count=\(Self.submoduleCommitLimit)",
-                                                   "--format=%H%x00%an%x00%s", "--end-of-options", "\(from)..\(to)", "--"])
+                                                   "--format=%H%x00%an%x00%at%x00%s", "--end-of-options", "\(from)..\(to)", "--"])
             let values = Self.fields(output)
-            change.commits = stride(from: 0, to: values.count - values.count % 3, by: 3).map { .init(sha: values[$0], author: values[$0 + 1], subject: values[$0 + 2]) }
+            // Only a detail of the list, so the changes are still shown when it can't be read.
+            var unpushed: Set<String>?
+            if await line(directory, ["for-each-ref", "--count=1", "--format=%(refname)", "refs/remotes/"]) != nil {
+                unpushed = (try? await git(directory, ["rev-list", "--max-count=5000", to, "--not", from, "--remotes"])).map { Set($0.split(separator: "\n").map(String.init)) }
+                try Task.checkCancellation()
+            }
+            change.commits = stride(from: 0, to: values.count - values.count % 4, by: 4).map { index in
+                .init(sha: values[index], author: values[index + 1], subject: values[index + 3], date: Double(values[index + 2]).map { Date(timeIntervalSince1970: $0) },
+                      unpushed: unpushed?.contains(values[index]))
+            }
             change.commitCount = change.commits.count < Self.submoduleCommitLimit ? change.commits.count
                 : await line(directory, ["rev-list", "--count", "--end-of-options", "\(from)..\(to)"]).flatMap(Int.init) ?? change.commits.count
             change.droppedCommits = await line(directory, ["rev-list", "--count", "--end-of-options", "\(to)..\(from)"]).flatMap(Int.init) ?? 0
@@ -254,6 +265,10 @@ struct WorktreeChangesReader: Sendable {
             // Read from disk by name, so a linked folder on the way could lead anywhere.
             guard Paths.canonical(((directory + "/" + path) as NSString).deletingLastPathComponent) == Paths.canonical(directory) + ((path as NSString).deletingLastPathComponent.isEmpty ? "" : "/" + (path as NSString).deletingLastPathComponent) else {
                 throw ChauffeurError("invalid_path", "That file is outside the checkout", path: path)
+            }
+            // The caller says it is untracked; an ignored file must not be read on its word.
+            guard try await !git(directory, ["ls-files", "--others", "--exclude-standard", "-z", "--", path]).isEmpty else {
+                throw ChauffeurError("missing_change", "This file is no longer untracked", path: path)
             }
             // Exits with 1 when the files differ, which they always do unless the file is empty.
             result = try await run(directory, ["diff", "--no-index", "--no-color", "--no-ext-diff", "--no-textconv", "--unified=3", "--", "/dev/null", "./" + path], outputLimit: Self.patchBytes)

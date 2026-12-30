@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import ChauffeurCore
+import ChauffeurRemoteProtocol
 @testable import ChauffeurRuntimeKit
 
 struct WorktreeChangesTests {
@@ -114,6 +115,8 @@ struct WorktreeChangesTests {
         var changes = try await repo.reader.changeset(at: repo.path, source: .uncommitted)
         #expect(changes.files.map(\.path) == ["libs/core", "libs/core/lib.txt"])
         #expect(changes.files[0].submodule?.commits.map(\.subject) == ["Library change"] && changes.files[0].submodule?.hasUncommittedChanges == false)
+        let made = try #require(changes.files[0].submodule?.commits.first)
+        #expect(made.unpushed == true && made.date.map { abs($0.timeIntervalSinceNow) < 600 } == true)
 
         try inside.write("draft.txt", "draft\n")
         changes = try await repo.reader.changeset(at: repo.path, source: .uncommitted)
@@ -138,6 +141,18 @@ struct WorktreeChangesTests {
         try await repo.git(["submodule", "deinit", "-q", "-f", "libs/core"])
         let missing = try await repo.reader.changeset(at: repo.path, source: .commit(sha: updated, repository: nil))
         #expect(missing.files.map(\.path) == ["a.txt", "libs/core"] && missing.files[1].submodule?.unavailable != nil)
+    }
+
+    @Test func restagingOtherContentWithTheSameCountsChangesTheEntry() async throws {
+        let repo = try await Repo(); defer { repo.cleanup() }
+        try await repo.commit("Base", ["a.txt": "one\n"])
+        var entries: [ChangedFile] = []
+        for text in ["two\n", "six\n"] {
+            try repo.write("a.txt", text); try await repo.git(["add", "a.txt"])
+            try repo.write("a.txt", "one\n")
+            entries.append(try #require(try await repo.reader.changeset(at: repo.path, source: .uncommitted).files.first))
+        }
+        #expect(entries.allSatisfy { $0.staged && $0.additions == 1 } && entries[0] != entries[1])
     }
 
     @Test func rewoundSubmoduleReportsTheCommitsItDropped() async throws {

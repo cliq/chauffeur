@@ -65,6 +65,12 @@ struct RootView: View {
                         } else {
                             DocumentReaderView(model: model, sessionID: sessionID, path: path)
                         }
+                    case .changes(let review):
+                        ChangesListView(model: model, review: review)
+                    case .changeset(let review, let target):
+                        ChangesetScreen(model: model, review: review, target: target)
+                    case .fileDiff(let review, let target, let fileID):
+                        FileDiffScreen(model: model, review: review, target: target, fileID: fileID)
                     case .pluginView(let sessionID, let view):
                         PluginImageView(model: model, sessionID: sessionID, view: view)
                     case .networkLog:

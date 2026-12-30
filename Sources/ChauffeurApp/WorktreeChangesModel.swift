@@ -1,5 +1,6 @@
 import Foundation
 import ChauffeurCore
+import ChauffeurRemoteProtocol
 
 /// What one checkout's Changes view shows: its commits, the selected changeset, and the open files' diffs.
 @MainActor final class WorktreeChangesModel: ObservableObject {
@@ -212,7 +213,7 @@ import ChauffeurCore
             add(.file(file))
             guard expanded.contains(file.id) else { continue }
             if let change = file.submodule {
-                add(.summary(Self.summary(change, removed: file.status == .deleted)))
+                add(.summary(change.summary(removed: file.status == .deleted)))
                 for commit in change.commits { add(.submoduleCommit(commit, repository: file.path)) }
                 if change.commitCount > change.commits.count { add(.message("\(change.commitCount - change.commits.count) older commits aren’t listed.")) }
                 if let reason = change.unavailable { add(.message(reason)) }
@@ -223,7 +224,7 @@ import ChauffeurCore
             case nil: add(.loading(file))
             case .failed(let message): add(.message(message))
             case .loaded(let diff):
-                add(.summary(Self.summary(diff)))
+                add(.summary(diff.summary))
                 if diff.isBinary { add(.message("Binary file. Its contents can’t be compared here.")) }
                 else if diff.lines.isEmpty { add(.message(file.path.hasSuffix("/") ? "This folder is a separate Git repository." : "No lines changed.")) }
                 for line in diff.lines { add(.line(line)) }
@@ -232,17 +233,5 @@ import ChauffeurCore
         }
         self.rows = rows
     }
-    private static func summary(_ diff: ParsedDiff) -> String {
-        ([count(diff.hunks, "chunk"), count(diff.additions, "insertion"), count(diff.deletions, "deletion")] + (diff.modeChange.map { ["mode \($0)"] } ?? [])).joined(separator: ", ")
-    }
-    private static func summary(_ change: SubmoduleChange, removed: Bool) -> String {
-        func short(_ sha: String?) -> String { sha.map { String($0.prefix(8)) } ?? "none" }
-        if removed { return "Submodule removed, was at \(short(change.from))" }
-        var parts = [change.from == nil ? "Submodule added at \(short(change.to))" : change.from == change.to ? "Submodule at \(short(change.to))" : "Submodule \(short(change.from)) → \(short(change.to))"]
-        if change.commitCount > 0 { parts.append(count(change.commitCount, "new commit")) }
-        if change.droppedCommits > 0 { parts.append("\(count(change.droppedCommits, "commit")) no longer included") }
-        if change.hasUncommittedChanges { parts.append("uncommitted changes") }
-        return parts.joined(separator: ", ")
-    }
-    static func count(_ value: Int, _ noun: String) -> String { "\(value) \(noun)\(value == 1 ? "" : "s")" }
+    static func count(_ value: Int, _ noun: String) -> String { ChangesText.count(value, noun) }
 }

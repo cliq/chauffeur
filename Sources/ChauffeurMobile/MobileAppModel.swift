@@ -46,6 +46,10 @@ enum MobileRoute: Hashable {
     case progress(sessionID: UUID)
     case documents(sessionID: UUID)
     case document(sessionID: UUID, path: String)
+    /// A checkout's commits, one of its changesets, and one file's diff.
+    case changes(WorktreeReview)
+    case changeset(WorktreeReview, WorktreeReview.Target)
+    case fileDiff(WorktreeReview, WorktreeReview.Target, fileID: String)
     /// A view a plugin file on the Mac offers for the session, such as a device's screen.
     case pluginView(sessionID: UUID, view: PluginViewSummary)
     /// Agent requests this phone made on its network.
@@ -246,6 +250,26 @@ final class MobileAppModel {
     var sessionResumeIsSupported: Bool {
         guard isConnected else { return false }
         return session?.isSessionResumeSupported ?? false
+    }
+
+    /// Opens the session's checkout for review; `nil` when the Mac can't show its changes.
+    func review(of session: SessionSummary) -> WorktreeReview? {
+        guard isConnected, self.session?.isWorktreeChangesSupported == true,
+              let folder = inventory?.folder(session.folderID), folder.isRepository,
+              let checkout = folder.checkouts.first(where: { $0.path == session.checkoutPath }), checkout.availability == .available else { return nil }
+        return WorktreeReview(projectID: session.projectID, folderID: folder.id, path: checkout.path, name: Self.name(of: checkout)) { [weak self] request in
+            guard let host = self?.session else { throw RemoteClientError.disconnected }
+            return try await host.worktreeChanges(request)
+        }
+    }
+
+    /// The branch the reviewed checkout is on now: an agent can switch it while it is being read.
+    func name(of review: WorktreeReview) -> String {
+        inventory?.folder(review.folderID)?.checkouts.first { $0.path == review.path }.map(Self.name(of:)) ?? review.name
+    }
+
+    private static func name(of checkout: CheckoutSummary) -> String {
+        checkout.branch.isEmpty ? URL(fileURLWithPath: checkout.path).lastPathComponent : checkout.branch
     }
 
     var sessionRenameIsSupported: Bool {

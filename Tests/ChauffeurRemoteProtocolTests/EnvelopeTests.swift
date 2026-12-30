@@ -54,7 +54,10 @@ struct EnvelopeTests {
             .fetchPluginImage(PluginImageRequest(sessionID: UUID(), pluginID: "ps5", viewID: "screen")),
             .setNetworkSharing(NetworkSharingState(enabled: true, scope: .anyAddress)),
             .answerDeviceRequest(DeviceHTTPAnswer(requestID: UUID(), response: DeviceHTTPResponse(status: 200, url: "http://10.0.0.2/", headers: [HTTPHeaderField(name: "Content-Type", value: "text/plain")], body: Data("ok".utf8), truncated: true))),
-            .answerDeviceRequest(DeviceHTTPAnswer(requestID: UUID(), error: RemoteError(code: "blocked_by_scope", message: "Not private")))
+            .answerDeviceRequest(DeviceHTTPAnswer(requestID: UUID(), error: RemoteError(code: "blocked_by_scope", message: "Not private"))),
+            .readWorktreeChanges(WorktreeChangesRequest(projectID: UUID(), folderID: UUID(), path: "/repo", query: .history(olderLimit: 50), knownVersion: "v1")),
+            .readWorktreeChanges(WorktreeChangesRequest(projectID: UUID(), folderID: UUID(), path: "/repo", query: .changeset(.commit(sha: "abcd", repository: "libs/core")))),
+            .readWorktreeChanges(WorktreeChangesRequest(projectID: UUID(), folderID: UUID(), path: "/repo", query: .patch(ChangedFile(path: "a.txt", status: .renamed))))
         ]
     }
 
@@ -80,6 +83,8 @@ struct EnvelopeTests {
             .restoreResult(RemoteRestoreResult(restored: [UUID()], failures: [.init(sessionID: UUID(), title: "Agent", message: "Missing checkout")])),
             .sessionPlugins(SessionPluginList(sessionID: UUID(), views: [PluginViewSummary(pluginID: "ps5", viewID: "screen", pluginTitle: "PS5", title: "PS5 Screen", kind: "image", refreshSeconds: 3)])),
             .pluginImage(PluginImage(pluginID: "ps5", viewID: "screen", contentType: "image/jpeg", fetchedAt: Date(timeIntervalSince1970: 5_000), data: Data([0xFF, 0xD8]))),
+            .worktreeChanges(WorktreeChangesReply(version: "v1", content: .patch(FilePatch(text: "@@ -1 +1 @@", truncated: true)))),
+            .worktreeChanges(WorktreeChangesReply(version: "v1", content: nil)),
             .ack
         ]
     }
@@ -134,7 +139,8 @@ struct EnvelopeTests {
             "getOperationStatus", "attachTerminal", "terminalResize", "detachTerminal", "getKeepAwake",
             "setKeepAwakeSettings", "setKeepAwakeTimer", "resolveTicket", "createGroup", "stopSession",
             "resumeSession", "renameSession", "getSuspendPlan", "suspendProject", "restoreProject", "answerWorktreeRemoval",
-            "listSessionPlugins", "fetchPluginImage", "setNetworkSharing", "answerDeviceRequest", "answerDeviceRequest"
+            "listSessionPlugins", "fetchPluginImage", "setNetworkSharing", "answerDeviceRequest", "answerDeviceRequest",
+            "readWorktreeChanges", "readWorktreeChanges", "readWorktreeChanges"
         ]
     ))
     func remoteOperationKindStrings(operation: RemoteOperation, expectedKind: String) throws {
@@ -146,7 +152,7 @@ struct EnvelopeTests {
     @Test(arguments: zip(
         remoteResultCases(),
         ["hostInfo", "pairing", "inventory", "worktreeBranches", "worktreeDestination", "operation", "attachment", "keepAwake", "ticketSuggestion", "ticketSuggestion", "group",
-         "suspendPlan", "restoreResult", "sessionPlugins", "pluginImage", "ack"]
+         "suspendPlan", "restoreResult", "sessionPlugins", "pluginImage", "worktreeChanges", "worktreeChanges", "ack"]
     ))
     func remoteResultKindStrings(result: RemoteResult, expectedKind: String) throws {
         let data = try RemoteJSON.encode(result)

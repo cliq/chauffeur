@@ -58,6 +58,17 @@ the iOS 27.2 simulator against a standalone runtime. Still open on a device:
 - [ ] Share sends the original file; Copy Image pastes into another app.
 - [ ] Against a Mac without `documents.chunks.v1`: the preview shows the update message.
 
+## Changes — manual checklist
+
+Automated coverage: `WorktreeReviewTests`, `WorktreeChangesParsingTests`, `EnvelopeTests`, `RemoteHostSessionTests`,
+`RemoteOperationHandlersTests` and `WorktreeChangesTests`. On 2026-12-30 the flow was run in an iOS 18.6 simulator against
+a standalone runtime: the list, a commit with a submodule, a submodule's own commit, uncommitted work, an edit and a commit
+made while a diff was open, a lost connection, and dark mode. Still open on a device:
+
+- [ ] Open **More → Changes** for a worktree an agent is working in; scroll a long diff in portrait and landscape.
+- [ ] Turn on a large text size: rows wrap and the line numbers stay aligned.
+- [ ] Against a Mac without `worktree.changes.v1`: the menu has no **Changes** item.
+
 ## Original remote-access validation
 
 - Date: 2026-09-17

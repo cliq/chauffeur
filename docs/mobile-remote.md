@@ -194,6 +194,19 @@ capability `documents.chunks.v1`); a file rewritten mid-download restarts the
 download, and the phone decodes at most 4096 pixels on the long side. SVG is text
 and opens in the reader's Source view.
 
+**Reviewing changes**: **More → Changes** in a session's terminal opens the
+checkout the session runs in, as the Mac's Changes view does: uncommitted
+changes, everything since the base branch, and the commits, with those not
+pushed yet marked. A commit shows its message and changed files; tapping a file
+shows its diff with long lines wrapped, and the arrows below go through the
+other files. A changed submodule has a section of its own with the commits it
+gained, which open too, and the files changed inside it. The view is read-only.
+While a screen is visible it checks for changes every 4 seconds, and the Mac
+answers in full only when something changed. The item appears for sessions in a
+repository checkout when the Mac supports `worktree.changes.v1` (operation
+`readWorktreeChanges`). The phone lists up to 1,000 commits already in the base
+branch, and what would not fit one 4 MiB frame is shortened and says so.
+
 **Plugin views**: a JSON file in the Mac's `plugins` folder (`~/Library/Application
 Support/Chauffeur/plugins/`, `Chauffeur Debug` for Debug builds) can give the
 sessions of chosen repositories extra views, such as the screen of a device the
@@ -312,7 +325,7 @@ Remote access never exposes the local Unix-socket IPC interface or an
 unauthenticated shell to the network. It's a separate, authenticated listener
 with an explicit operation allowlist (inventory, worktree preview, launch,
 operation status, terminal attach/resize/detach, session document list,
-read and chunked read, plugin views, network sharing); remote clients cannot dispatch arbitrary local IPC methods.
+read and chunked read, checkout changes, plugin views, network sharing); remote clients cannot dispatch arbitrary local IPC methods.
 
 **Document reads are not path-contained.** `readDocument` (capability
 `documents.v1`) reads any regular file the Mac user can read, not only files

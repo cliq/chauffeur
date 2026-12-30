@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 import ChauffeurCore
+import ChauffeurRemoteProtocol
 @testable import ChauffeurRuntimeKit
 
 struct WorktreeCreationTests {

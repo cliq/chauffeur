@@ -238,6 +238,8 @@ final class FakeHost: @unchecked Sendable {
         case .getSuspendPlan(let plan):
             let agent = RemoteSuspendPlan.Agent(sessionID: UUID(), title: "Agent", kind: .claude, conversationRecorded: true, activity: .working)
             return RemoteResponse(id: request.id, result: .suspendPlan(RemoteSuspendPlan(projectID: plan.projectID, agents: [agent])))
+        case .readWorktreeChanges(let read):
+            return RemoteResponse(id: request.id, result: .worktreeChanges(WorktreeChangesReply(version: "v1", content: read.knownVersion == "v1" ? nil : .history(WorktreeHistory()))))
         case .restoreProject(let restore):
             return RemoteResponse(id: request.id, result: .restoreResult(RemoteRestoreResult(restored: restore.sessionIDs)))
         }

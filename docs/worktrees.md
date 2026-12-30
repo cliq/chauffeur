@@ -101,8 +101,9 @@ the submodule is not checked out in this worktree, or lacks the commit, the view
 Adding a submodule does not list its existing contents.
 
 A project folder inside a larger repository has no Changes view; add the repository itself.
-Very large diffs are cut off, binary files are named without contents, and remote servers
-and the iOS app do not have this view yet.
+Very large diffs are cut off, and binary files are named without contents. The Mac app does
+not show changes on remote servers. On iPhone, a session's **More** menu has a simplified
+version; see [Reviewing changes](mobile-remote.md).
 
 ## Preparing new worktrees
 

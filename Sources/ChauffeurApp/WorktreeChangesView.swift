@@ -1,5 +1,6 @@
 import SwiftUI
 import ChauffeurCore
+import ChauffeurRemoteProtocol
 
 /// A checkout's commits beside the selected one's changes, for reviewing what agents did in it.
 struct WorktreeChangesView: View {
@@ -359,9 +360,9 @@ private struct ChangesetRow: View {
         return Button { changes.toggle(file) } label: {
             HStack(spacing: 8) {
                 Image(systemName: open ? "chevron.down" : "chevron.right").font(.caption2.bold()).frame(width: 10)
-                Text(file.submodule == nil ? Self.label(file) : "submodule").frame(width: 66, alignment: .trailing)
-                Text(Self.letter(file)).font(.caption2.bold()).foregroundStyle(.white).frame(width: 17, height: 17)
-                    .background(Self.tint(file), in: RoundedRectangle(cornerRadius: 4)).accessibilityHidden(true)
+                Text(file.statusLabel).frame(width: 66, alignment: .trailing)
+                Text(file.statusLetter).font(.caption2.bold()).foregroundStyle(.white).frame(width: 17, height: 17)
+                    .background(file.statusTint, in: RoundedRectangle(cornerRadius: 4)).accessibilityHidden(true)
                 Text(file.oldPath.map { "\($0) → \(file.path)" } ?? file.path).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 8)
                 if let additions = file.additions, let deletions = file.deletions { Text("+\(additions) −\(deletions)").monospacedDigit().fixedSize() }
@@ -378,29 +379,6 @@ private struct ChangesetRow: View {
                 Button("Reveal in Finder") { FilePanels.reveal(root + "/" + file.path) }.disabled(!FileManager.default.fileExists(atPath: root + "/" + file.path))
             }
     }
-    private static func label(_ file: ChangedFile) -> String {
-        switch file.status {
-        case .added: file.untracked ? "untracked" : "added"
-        case .modified: "modified"
-        case .deleted: "deleted"
-        case .renamed: "renamed"
-        case .conflicted: "conflict"
-        case .typeChanged: "type"
-        }
-    }
-    private static func letter(_ file: ChangedFile) -> String {
-        if file.submodule != nil { return "S" }
-        switch file.status { case .added: return "A"; case .modified: return "M"; case .deleted: return "D"; case .renamed: return "R"; case .conflicted: return "!"; case .typeChanged: return "T" }
-    }
-    private static func tint(_ file: ChangedFile) -> Color {
-        if file.submodule != nil { return .indigo }
-        switch file.status {
-        case .added: return Color(red: 0.12, green: 0.48, blue: 0.23)
-        case .deleted, .conflicted: return Color(red: 0.7, green: 0.15, blue: 0.12)
-        case .renamed: return .purple
-        case .modified, .typeChanged: return Color(red: 0.04, green: 0.38, blue: 0.85)
-        }
-    }
     private func lineRow(_ line: ParsedDiff.Line) -> some View {
         HStack(alignment: .top, spacing: 0) {
             number(line.old, sign: line.kind == .deletion ? "−" : "")
@@ -409,19 +387,11 @@ private struct ChangesetRow: View {
                 .foregroundStyle(line.kind == .hunk || line.kind == .note ? .secondary : .primary)
                 .fixedSize(horizontal: false, vertical: true).padding(.leading, 7).padding(.trailing, 12).padding(.vertical, 1)
             Spacer(minLength: 0)
-        }.font(.system(size: 11.5, design: .monospaced)).background(Self.background(line.kind))
+        }.font(.system(size: 11.5, design: .monospaced)).background(line.kind.background)
     }
     private func number(_ value: Int?, sign: String) -> some View {
         Text(value.map { sign + String($0) } ?? "").foregroundStyle(.secondary).lineLimit(1).fixedSize()
             .frame(width: 50, alignment: .trailing).padding(.trailing, 7).padding(.vertical, 1)
             .frame(maxHeight: .infinity, alignment: .top).overlay(alignment: .trailing) { Divider() }
-    }
-    private static func background(_ kind: ParsedDiff.LineKind) -> Color {
-        switch kind {
-        case .addition: .green.opacity(0.15)
-        case .deletion: .red.opacity(0.15)
-        case .hunk: .primary.opacity(0.04)
-        case .context, .note: .clear
-        }
     }
 }

@@ -5,7 +5,7 @@ public enum RemoteProtocol {
     /// The runtime's main port in Release and Debug builds; pairing listens on the next port.
     public static let releasePort = 51847
     public static let debugPort = 51848
-    public static let capabilities = ["terminal.binary.v1", "launch.worktree.v1", "inventory.v1", "progress.v1", "worktree.branches.v1", openSessionKinds, keepAwake, fileUpload, ticketResolution, launchCoordination, groupCreation, sessionStop, sessionResume, sessionRename, documents, documentChunks, projectSuspension, worktreeRemovalPrompt, worktreeRemovalByOthers, plugins, deviceHTTP]
+    public static let capabilities = ["terminal.binary.v1", "launch.worktree.v1", "inventory.v1", "progress.v1", "worktree.branches.v1", openSessionKinds, keepAwake, fileUpload, ticketResolution, launchCoordination, groupCreation, sessionStop, sessionResume, sessionRename, documents, documentChunks, projectSuspension, worktreeRemovalPrompt, worktreeRemovalByOthers, plugins, deviceHTTP, worktreeChanges]
     /// A client with this capability decodes any session kind (an unknown one as `agent`). Builds without it fail to
     /// decode a whole inventory that names a kind they don't know, so the Mac sends them `shell` instead.
     public static let openSessionKinds = "sessionKinds.open.v1"
@@ -42,6 +42,8 @@ public enum RemoteProtocol {
     /// Host: it accepts `setNetworkSharing` and `answerDeviceRequest`. Client: it answers `deviceHTTPRequest`
     /// events by making the request on its own network, within the user's sharing setting.
     public static let deviceHTTP = "device.http.v1"
+    /// The Mac accepts `readWorktreeChanges`.
+    public static let worktreeChanges = "worktree.changes.v1"
     /// The kinds every client decodes, including those without `openSessionKinds`.
     public static let legacySessionKinds: Set<RemoteSessionKind> = [.codex, .claude, .shell]
 }

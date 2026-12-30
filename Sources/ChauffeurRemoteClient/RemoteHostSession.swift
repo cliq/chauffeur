@@ -184,6 +184,11 @@ public final class RemoteHostSession {
         return host.capabilities.contains(RemoteProtocol.deviceHTTP)
     }
 
+    public var isWorktreeChangesSupported: Bool {
+        guard case .connected(let host) = connectionState else { return false }
+        return host.capabilities.contains(RemoteProtocol.worktreeChanges)
+    }
+
     /// Whether agents on this Mac may make HTTP requests through the phone. Changes are sent to the Mac.
     public var networkSharing = NetworkSharingSettings() {
         didSet {
@@ -600,6 +605,20 @@ public final class RemoteHostSession {
         guard case .ack = result else {
             throw RemoteClientError.invalidResponse("resumeSession returned \(result.kind)")
         }
+    }
+
+    /// Reads a checkout's commits, changed files or one diff. The Mac runs several Git commands to
+    /// answer, so the request waits longer than usual.
+    public func worktreeChanges(_ request: WorktreeChangesRequest) async throws -> WorktreeChangesReply {
+        guard isWorktreeChangesSupported else {
+            throw RemoteClientError.invalidResponse("Update Chauffeur on the Mac to review changes on this device.")
+        }
+        guard let connection else { throw RemoteClientError.disconnected }
+        let result = try await connection.request(.readWorktreeChanges(request), timeout: .seconds(60))
+        guard case .worktreeChanges(let reply) = result else {
+            throw RemoteClientError.invalidResponse("readWorktreeChanges returned \(result.kind)")
+        }
+        return reply
     }
 
     /// Gives a session a new title and refreshes the inventory so the list shows it.

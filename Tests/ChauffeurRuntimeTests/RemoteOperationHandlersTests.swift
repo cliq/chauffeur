@@ -104,6 +104,47 @@ struct RemoteOperationHandlersTests {
         #expect(error.code == "missing_session")
     }
 
+    @Test func worktreeChangesFollowTheCheckoutAndAnswerConditionally() async throws {
+        let fixture = try await Fixture.make(); defer { fixture.cleanup() }
+        try "one\n".write(to: fixture.repo.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
+        let handlers = fixture.handlers(), path = Paths.canonical(fixture.repo.path)
+        func read(_ query: WorktreeChangesRequest.Query, path: String, known: String? = nil) async -> Result<RemoteResult, RemoteError> {
+            await handlers.handle(.readWorktreeChanges(WorktreeChangesRequest(projectID: fixture.project.id, folderID: fixture.folder.id, path: path, query: query, knownVersion: known)), deviceID: UUID())
+        }
+        func reply(_ query: WorktreeChangesRequest.Query, known: String? = nil) async throws -> WorktreeChangesReply {
+            guard case .worktreeChanges(let reply) = try await read(query, path: path, known: known).get() else { throw ChauffeurError("test", "Unexpected result") }
+            return reply
+        }
+        await fixture.runtime.reconcileWorktrees()
+
+        let first = try await reply(.history(olderLimit: 10))
+        guard case .history(let history) = first.content else { Issue.record("Missing history"); return }
+        #expect(history.olderCommits.map(\.subject) == ["Initial"] && history.uncommittedFiles == 1)
+        #expect(try await reply(.history(olderLimit: 10), known: first.version).content == nil)
+
+        let changes = try await reply(.changeset(.uncommitted))
+        guard case .changeset(let changeset) = changes.content else { Issue.record("Missing changeset"); return }
+        let file = try #require(changeset.files.first)
+        #expect(changeset.files.count == 1 && file.path == "a.txt" && file.additions == 1)
+        guard case .patch(let patch) = try await reply(.patch(file)).content else { Issue.record("Missing patch"); return }
+        #expect(ParsedDiff(patch).lines.last?.text == "one")
+        // Rewriting the file to the same size still reads as a change.
+        try "two\n".write(to: fixture.repo.appendingPathComponent("a.txt"), atomically: true, encoding: .utf8)
+        #expect(try await reply(.changeset(.uncommitted), known: changes.version).content != nil)
+
+        // Only checkouts Git lists, and only files inside them.
+        guard case .failure(let elsewhere) = await read(.history(olderLimit: 1), path: "/tmp") else { Issue.record("Read outside the project"); return }
+        #expect(elsewhere.code == "missing_worktree")
+        var outside = file; outside.path = "../../etc/hosts"
+        guard case .failure(let escaped) = await read(.patch(outside), path: path) else { Issue.record("Read outside the checkout"); return }
+        #expect(escaped.code == "invalid_path")
+        try "secret.txt\n".write(to: fixture.repo.appendingPathComponent(".gitignore"), atomically: true, encoding: .utf8)
+        try "hidden\n".write(to: fixture.repo.appendingPathComponent("secret.txt"), atomically: true, encoding: .utf8)
+        outside.path = "secret.txt"
+        guard case .failure(let ignored) = await read(.patch(outside), path: path) else { Issue.record("Read an ignored file"); return }
+        #expect(ignored.code == "missing_change")
+    }
+
     @Test func documentsReadResolveAndAnswerConditionally() async throws {
         let fixture = try await Fixture.make(); defer { fixture.cleanup() }
         let session = fixture.shellSession(worktreeID: nil, path: fixture.repo.path, title: "Docs worker")

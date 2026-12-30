@@ -257,6 +257,7 @@ public enum RemoteOperation: Equatable, Sendable, Codable {
     case fetchPluginImage(PluginImageRequest)
     case setNetworkSharing(NetworkSharingState)
     case answerDeviceRequest(DeviceHTTPAnswer)
+    case readWorktreeChanges(WorktreeChangesRequest)
 
     public var kind: String {
         switch self {
@@ -291,6 +292,7 @@ public enum RemoteOperation: Equatable, Sendable, Codable {
         case .fetchPluginImage: return "fetchPluginImage"
         case .setNetworkSharing: return "setNetworkSharing"
         case .answerDeviceRequest: return "answerDeviceRequest"
+        case .readWorktreeChanges: return "readWorktreeChanges"
         }
     }
 
@@ -360,6 +362,8 @@ public enum RemoteOperation: Equatable, Sendable, Codable {
             self = .setNetworkSharing(try container.decode(NetworkSharingState.self, forKey: .payload))
         case "answerDeviceRequest":
             self = .answerDeviceRequest(try container.decode(DeviceHTTPAnswer.self, forKey: .payload))
+        case "readWorktreeChanges":
+            self = .readWorktreeChanges(try container.decode(WorktreeChangesRequest.self, forKey: .payload))
         default:
             throw DecodingError.dataCorrupted(
                 DecodingError.Context(
@@ -436,6 +440,8 @@ public enum RemoteOperation: Equatable, Sendable, Codable {
             try container.encode(payload, forKey: .payload)
         case .answerDeviceRequest(let payload):
             try container.encode(payload, forKey: .payload)
+        case .readWorktreeChanges(let payload):
+            try container.encode(payload, forKey: .payload)
         }
     }
 }
@@ -462,6 +468,7 @@ public enum RemoteResult: Equatable, Sendable, Codable {
     case restoreResult(RemoteRestoreResult)
     case sessionPlugins(SessionPluginList)
     case pluginImage(PluginImage)
+    case worktreeChanges(WorktreeChangesReply)
     case ack
 
     public var kind: String {
@@ -485,6 +492,7 @@ public enum RemoteResult: Equatable, Sendable, Codable {
         case .restoreResult: return "restoreResult"
         case .sessionPlugins: return "sessionPlugins"
         case .pluginImage: return "pluginImage"
+        case .worktreeChanges: return "worktreeChanges"
         case .ack: return "ack"
         }
     }
@@ -531,6 +539,8 @@ public enum RemoteResult: Equatable, Sendable, Codable {
             self = .sessionPlugins(try container.decode(SessionPluginList.self, forKey: .payload))
         case "pluginImage":
             self = .pluginImage(try container.decode(PluginImage.self, forKey: .payload))
+        case "worktreeChanges":
+            self = .worktreeChanges(try container.decode(WorktreeChangesReply.self, forKey: .payload))
         case "ack":
             self = .ack
         default:
@@ -584,6 +594,8 @@ public enum RemoteResult: Equatable, Sendable, Codable {
         case .sessionPlugins(let payload):
             try container.encode(payload, forKey: .payload)
         case .pluginImage(let payload):
+            try container.encode(payload, forKey: .payload)
+        case .worktreeChanges(let payload):
             try container.encode(payload, forKey: .payload)
         case .ack:
             break

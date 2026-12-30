@@ -131,6 +131,9 @@ public actor RemoteOperationHandlers {
                 }
                 return .success(.pluginImage(try await PluginCatalog.fetchImage(view, pluginID: plugin.id)))
             } catch { return .failure(Self.remoteError(error)) }
+        case .readWorktreeChanges(let request):
+            do { return .success(.worktreeChanges(try await worktreeChanges(request))) }
+            catch { return .failure(Self.remoteError(error)) }
         case .listWorktreeBranches(let request):
             do {
                 let params: JSONValue = .object(["projectID": .string(request.projectID.uuidString), "folderID": .string(request.folderID.uuidString)])
@@ -241,6 +244,26 @@ public actor RemoteOperationHandlers {
             if let status = await operationStatus(key: request.operationKey) { return .success(.operation(status)) }
             return .failure(RemoteError(code: "unknown_operation", message: "No launch with this operation key was recorded on this Mac."))
         }
+    }
+
+    // MARK: - Changes
+
+    /// Reads through the same calls as the Mac's Changes view, which check the checkout and the paths asked for.
+    private func worktreeChanges(_ request: WorktreeChangesRequest) async throws -> WorktreeChangesReply {
+        var params: [String: JSONValue] = ["projectID": .string(request.projectID.uuidString), "folderID": .string(request.folderID.uuidString), "path": .string(request.path)]
+        let content: WorktreeChangesReply.Content
+        switch request.query {
+        case .history(let olderLimit):
+            params["olderLimit"] = .number(Double(max(1, min(olderLimit, WorktreeChangesRequest.maxOlderCommits))))
+            content = .history(try await runtime.handle(IPCRequest("worktreeHistory", params: .object(params))).decode(WorktreeHistory.self))
+        case .changeset(let source):
+            params["source"] = try .from(source)
+            content = .changeset(try await runtime.handle(IPCRequest("worktreeChangeset", params: .object(params))).decode(Changeset.self))
+        case .patch(let file):
+            params["file"] = try .from(file)
+            content = .patch(try await runtime.handle(IPCRequest("worktreeFilePatch", params: .object(params))).decode(FilePatch.self))
+        }
+        return try await Task.detached(priority: .utility) { try WorktreeChangesReply(content: content, knownVersion: request.knownVersion) }.value
     }
 
     // MARK: - Plugins

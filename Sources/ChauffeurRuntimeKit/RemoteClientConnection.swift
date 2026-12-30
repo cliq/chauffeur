@@ -190,7 +190,7 @@ actor RemoteClientConnection: RemoteConnectionHandle {
         case .listInventory, .listWorktreeBranches, .getSessionProgress, .previewWorktreeDestination, .launch, .getOperationStatus,
              .getKeepAwake, .setKeepAwakeSettings, .setKeepAwakeTimer, .uploadFileChunk, .resolveTicket, .createGroup, .stopSession, .resumeSession, .renameSession,
              .listSessionDocuments, .readDocument, .readDocumentChunk, .getSuspendPlan, .suspendProject, .restoreProject, .answerWorktreeRemoval,
-             .listSessionPlugins, .fetchPluginImage:
+             .listSessionPlugins, .fetchPluginImage, .readWorktreeChanges:
             result = await dispatcher.handle(request.operation, deviceID: deviceID)
         }
         let capabilities = clientCapabilities
