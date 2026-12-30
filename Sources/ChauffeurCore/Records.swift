@@ -382,6 +382,8 @@ public struct WindowState: Record, Equatable {
     /// The tab last selected in each checkout, keyed by canonical checkout path,
     /// so returning to a checkout shows the tab the user left there.
     public var lastSelectedSessionByCheckout: [String: UUID] = [:]
+    /// Whether the selected checkout shows its commits and diffs instead of its sessions.
+    public var showsChanges = false
     /// Legacy tab layout fields. Older records still carry them; new writes
     /// leave them empty.
     public var tabs: [UUID] = []
@@ -405,6 +407,7 @@ public struct WindowState: Record, Equatable {
         closedSessionTabs = try container.decodeIfPresent([UUID].self, forKey: .closedSessionTabs) ?? []
         hiddenWorktreePaths = try container.decodeIfPresent([String].self, forKey: .hiddenWorktreePaths) ?? []
         lastSelectedSessionByCheckout = try container.decodeIfPresent([String: UUID].self, forKey: .lastSelectedSessionByCheckout) ?? [:]
+        showsChanges = try container.decodeIfPresent(Bool.self, forKey: .showsChanges) ?? false
         tabs = try container.decodeIfPresent([UUID].self, forKey: .tabs) ?? []
         splitSessionID = try container.decodeIfPresent(UUID.self, forKey: .splitSessionID)
         sidebarVisible = try container.decodeIfPresent(Bool.self, forKey: .sidebarVisible) ?? true

@@ -96,6 +96,26 @@ struct WorktreeCreationTests {
         #expect(folder.worktreeSetupScript == nil && !folder.hasWorktreeSetupScript)
     }
 
+    @Test func changesAreServedForListedCheckoutsOnly() async throws {
+        let fixture = try await Fixture.make(); defer { fixture.cleanup() }
+        let created = try await fixture.runtime.createWorktree(fixture.request).value
+        try Data("one\n".utf8).write(to: URL(fileURLWithPath: created.path + "/loose.txt"))
+        await fixture.runtime.reconcileWorktrees()
+        func call<T: Decodable>(_ method: String, _ extra: [String: JSONValue], path: String, as type: T.Type) async throws -> T {
+            let params = ["projectID": .string(fixture.project.id.uuidString), "folderID": .string(fixture.project.folders[0].id.uuidString), "path": .string(path)].merging(extra) { $1 }
+            return try await fixture.runtime.handle(IPCRequest(method, params: .object(params))).decode(type)
+        }
+        let history = try await call("worktreeHistory", [:], path: created.path, as: WorktreeHistory.self)
+        #expect(history.baseBranch != nil && history.branchCommits.isEmpty && !history.olderCommits.isEmpty && history.uncommittedFiles >= 1)
+        let changes = try await call("worktreeChangeset", ["source": .from(ChangesetSource.uncommitted)], path: created.path, as: Changeset.self)
+        let file = try #require(changes.files.first { $0.path == "loose.txt" })
+        #expect(try await ParsedDiff(call("worktreeFilePatch", ["file": .from(file)], path: created.path, as: FilePatch.self)).additions == 1)
+        do {
+            _ = try await call("worktreeHistory", [:], path: fixture.root.path, as: WorktreeHistory.self)
+            Issue.record("A folder Git does not list should be rejected")
+        } catch let error as ChauffeurError { #expect(error.code == "missing_worktree") }
+    }
+
     @Test func refPickerOperationsResolveRegisteredRepositoriesOnly() async throws {
         let fixture = try await Fixture.make(); defer { fixture.cleanup() }
         let params: JSONValue = .object(["projectID": .string(fixture.project.id.uuidString), "folderID": .string(fixture.project.folders[0].id.uuidString)])

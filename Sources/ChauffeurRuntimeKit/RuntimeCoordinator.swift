@@ -1087,6 +1087,8 @@ public actor RuntimeCoordinator {
             if request.method == "fetchGitRefs" { try await reader.fetch(at: folder.canonicalPath, environment: baseEnvironment) }
             if request.method != "resolveGitCommit" { return try .from(await reader.list(at: folder.canonicalPath)) }
             return try .from(await reader.resolve(params.requiredString("query"), at: folder.canonicalPath))
+        case "worktreeHistory", "worktreeChangeset", "worktreeFilePatch":
+            return try await worktreeChanges(request.method, params: params)
         case "previewWorktree":
             let snapshot = await store.current(), projectID = try params.uuid("projectID"), folderID = try params.uuid("folderID")
             guard let folder = snapshot.projects.first(where: { $0.value.id == projectID })?.value.folders.first(where: { $0.id == folderID && $0.registered }) else { throw ChauffeurError("missing_folder", "Select a registered repository") }
@@ -1435,6 +1437,28 @@ public actor RuntimeCoordinator {
         case never
     }
 
+    /// Commits and diffs of a listed checkout, for review.
+    private func worktreeChanges(_ method: String, params: JSONValue) async throws -> JSONValue {
+        let snapshot = await store.current(), projectID = try params.uuid("projectID"), folderID = try params.uuid("folderID")
+        guard let folder = snapshot.projects.first(where: { $0.value.id == projectID })?.value.folders.first(where: { $0.id == folderID && $0.registered }) else { throw ChauffeurError("missing_folder", "Select a registered repository") }
+        let path = Paths.canonical(try params.requiredString("path"))
+        guard let entry = repositoryInventories.observation(for: folder.canonicalPath)?.entries.first(where: { $0.path == path && $0.availability ?? .available == .available }) else {
+            throw ChauffeurError("missing_worktree", "This checkout is no longer listed by Git", path: path)
+        }
+        let reader = WorktreeChangesReader(searchPath: worktrees.searchPath)
+        switch method {
+        case "worktreeHistory":
+            // Measured as the sidebar's unmerged count is, so both always agree.
+            let base = entry.baseBranch.flatMap { $0 == entry.branch ? nil : $0 }
+            var bases: [String] = []
+            if let base { bases = await worktrees.baseRefs(at: path, base: base) }
+            return try .from(await reader.history(at: path, baseBranch: base, bases: bases, olderLimit: params["olderLimit"].int ?? 100))
+        case "worktreeChangeset":
+            return try .from(await reader.changeset(at: path, source: params["source"].decode(ChangesetSource.self)))
+        default:
+            return try .from(await reader.patch(at: path, file: params["file"].decode(ChangedFile.self)))
+        }
+    }
     /// One look at what removing a worktree would do, and the confirmation that names it.
     private struct WorktreeRemovalCheck {
         var stored: Stored<Worktree>

@@ -69,6 +69,41 @@ keeps its retry ID until success or a change to the requested repository, branch
 or base ref. Concurrent registration requests for the same checkout return one
 record.
 
+## Reviewing a worktree's changes
+
+Select a checkout and switch its header from **Sessions** to **Changes** (⇧⌘C) to
+review its commits and diffs. The view is read-only: it takes no locks and leaves the
+index, refs and files alone, so agents can keep working. (Comparing files runs Git's
+checkout filters, as `git status` does, and Git LFS caches what it hashes.) It follows the
+sidebar selection, so you can move from worktree to worktree, and each one keeps its
+selected commit and open files. ⌘W, or selecting a session, returns to the terminal.
+
+The list on the left holds, from the top:
+
+- **Uncommitted changes**, when there are any: staged, unstaged and untracked files. Work that is
+  staged but undone again on disk is listed as it was staged.
+- **All changes since** the base branch: the whole branch as one diff, without
+  uncommitted work.
+- The branch's commits, the same ones the sidebar counts as not merged. An arrow marks
+  commits no remote branch has yet.
+- Older history, already in the base branch. The main checkout has no base, so it only
+  shows its history, by month.
+
+The arrow keys move through the list. The right side shows the selected commit's details,
+message and files. Click a file to open or close its diff. A merge commit is compared
+with the branch it was made on. New commits and edits appear within a few seconds while
+the window is visible, without changing the selection.
+
+A changed submodule is listed with the commits it gained, followed by the files that
+changed inside it. This also covers commits and edits in a submodule that the parent
+repository has not recorded yet. Click one of its commits to see only that commit. When
+the submodule is not checked out in this worktree, or lacks the commit, the view says so.
+Adding a submodule does not list its existing contents.
+
+A project folder inside a larger repository has no Changes view; add the repository itself.
+Very large diffs are cut off, binary files are named without contents, and remote servers
+and the iOS app do not have this view yet.
+
 ## Preparing new worktrees
 
 A new checkout only has the files Git tracks. To add the rest, such as keys,

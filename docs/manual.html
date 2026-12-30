@@ -205,6 +205,7 @@
       <p>Type directly into the real Codex or Claude Code interface. Native commands, approvals, sign-in screens, tools, and CLI settings remain inside that terminal. Chauffeur adds organization and process continuity around them.</p>
       <div class="cards">
         <div class="card"><h3>Checkouts and sessions</h3><p>Select a worktree or main checkout to see its sessions as cards above the terminal; retained sessions sit behind <strong>Finished</strong> when <strong>Keep finished sessions</strong> is enabled. <kbd>⌘⇧]</kbd> and <kbd>⌘⇧[</kbd> move between that checkout's sessions. <strong>Open Shell</strong> starts a login shell there as a session that survives closing the window.</p></div>
+        <div class="card"><h3>Changes</h3><p>Switch a checkout's header from <strong>Sessions</strong> to <strong>Changes</strong> to review its branch: uncommitted work, the whole branch as one diff, or commit by commit, including changes inside Git submodules. The view is read-only and updates while agents work. <kbd>⌘W</kbd> returns to the sessions.</p></div>
         <div class="card"><h3>Copy, paste, and links</h3><p>Select output and press <kbd>⌘C</kbd>; use <kbd>⌘V</kbd> to paste. Hold Shift while dragging if the CLI captures mouse input. Command-click a link to open its associated app.</p></div>
         <div class="card"><h3>History and search</h3><p>Choose <strong>History and Search</strong> or press <kbd>⌘F</kbd>. Search and copy from a stable, read-only capture. <strong>Refresh</strong> captures current output when the terminal still exists.</p></div>
         <div class="card"><h3>Session Details</h3><p>Use the right-sidebar toolbar button or session context menu. Review the agent, group, agent preset/revision, paths, state, branch/base commit when available, and execution controls. The adjacent <strong>Progress</strong> tab displays the session’s registered <a href="#implementation-progress">implementation progress panel</a>.</p></div>
@@ -494,6 +495,7 @@ reviewing its changes and verification.</code></pre>
         <tr><td><kbd>⌘K</kbd></td><td>Reveal the sidebar in Sessions mode and focus session search</td></tr>
         <tr><td><kbd>⌘⇧]</kbd> / <kbd>⌘⇧[</kbd></td><td>Next / previous session in the selected checkout</td></tr>
         <tr><td><kbd>⌘↓</kbd> / <kbd>⌘↑</kbd></td><td>Next / previous sidebar item: checkout or session, depending on sidebar mode</td></tr>
+        <tr><td><kbd>⌘⇧C</kbd></td><td>Switch the selected checkout between its sessions and its changes</td></tr>
         <tr><td><kbd>⌘F</kbd></td><td>Open terminal history and Find</td></tr>
         <tr><td><kbd>⌘⇧A</kbd></td><td>Next attention item in the current view</td></tr>
         <tr><td><kbd>⌘A</kbd>, <kbd>⌘C</kbd>, <kbd>⌘V</kbd></td><td>Select terminal output, copy, paste</td></tr>

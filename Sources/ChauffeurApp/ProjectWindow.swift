@@ -28,6 +28,15 @@ struct PendingTerminalTab: Identifiable {
     @Published var newTabPresented = false
     @Published var pendingTabs: [PendingTerminalTab] = []
     var controllers: [UUID: TerminalController] = [:]
+    /// Each checkout's Changes view, so its selection and open files survive switching away.
+    private var changes: [String: WorktreeChangesModel] = [:]
+    /// The Changes view covers the terminal. The window sets this, as only some checkouts have one.
+    var showingChanges = false
+    func changesModel(folderID: UUID, path: String) -> WorktreeChangesModel {
+        if let model = changes[path] { return model }
+        let model = WorktreeChangesModel(projectID: state.id, folderID: folderID, path: path); changes[path] = model
+        return model
+    }
     /// The browser a session's team opens links in; the window supplies it from the app model.
     var linkBrowser: (UUID) -> LinkBrowser? = { _ in nil }
     weak var window: NSWindow?
@@ -54,7 +63,9 @@ struct PendingTerminalTab: Identifiable {
         state.selectedSessionID = path == nil ? nil : WorktreeSessions.selection(in: sessions, selectedID: remembered)
         requestFocus(state.selectedSessionID)
     }
-    func selectSession(_ id: UUID, folderID: UUID?, path: String?) {
+    /// Shows a session's terminal. Without `reveal`, the Changes view stays up if it is open.
+    func selectSession(_ id: UUID, folderID: UUID?, path: String?, reveal: Bool = true) {
+        if reveal { state.showsChanges = false }
         state.selectedFolderID = folderID
         state.selectedWorktreePath = path
         closedSessionIDs.remove(id)
@@ -71,7 +82,7 @@ struct PendingTerminalTab: Identifiable {
         controller.focus()
     }
     func synchronizeTerminals(model: AppModel) {
-        let visible = state.selectedSessionID.flatMap { model.session($0)?.state.isLive == true ? $0 : nil }
+        let visible = showingChanges ? nil : state.selectedSessionID.flatMap { model.session($0)?.state.isLive == true ? $0 : nil }
         for (id, controller) in controllers where id != visible { controller.detach() }
         guard let visible else { return }
         let controller = controller(for: visible, scrollback: model.snapshot.settings.scrollbackLines, style: model.terminalStyle)
@@ -277,7 +288,7 @@ private struct ProjectWindowContent: View, Equatable {
                             Divider()
                             HSplitView {
                                 detailArea(project)
-                                if layout.detailsVisible, let session = projectSession(layout.state.selectedSessionID) { SessionSidebarView(session: session, project: project).frame(minWidth: 300, idealWidth: 340, maxWidth: 460) }
+                                if layout.detailsVisible, !showingChanges, let session = projectSession(layout.state.selectedSessionID) { SessionSidebarView(session: session, project: project).frame(minWidth: 300, idealWidth: 340, maxWidth: 460) }
                             }
                         }.background(terminalOpacity < 1 ? Color(nsColor: .windowBackgroundColor) : .clear, aroundTerminals: true)
                     }
@@ -287,7 +298,7 @@ private struct ProjectWindowContent: View, Equatable {
                     ToolbarItemGroup {
                         ProjectTeamControl(project: project) { editingProject = true }
                         Button { showLaunch() } label: { Label("New Session", systemImage: "plus") }.disabled(!canLaunch)
-                        Button { layout.detailsVisible.toggle() } label: { Label("Session Details", systemImage: "sidebar.right") }.disabled(projectSession(layout.state.selectedSessionID) == nil)
+                        Button { layout.detailsVisible.toggle() } label: { Label("Session Details", systemImage: "sidebar.right") }.disabled(showingChanges || projectSession(layout.state.selectedSessionID) == nil)
                         Menu {
                             Button("Project Settings…") { editingProject = true }
                             Button("Manage Groups…") { editingGroups = true }
@@ -368,26 +379,28 @@ private struct ProjectWindowContent: View, Equatable {
             .onChange(of: projectModel.slice.pendingSessionRoute) { _, _ in consumeSessionRoute() }
             .onChange(of: projectModel.slice.pendingProjectRoute) { _, _ in consumeProjectRoute() }
             // A route that arrived while offline (a Handoff during reconnect) gets no other trigger once this window is open.
-            .onChange(of: online) { _, online in if online { restore(); consumeSessionRoute(); layout.synchronizeTerminals(model: model) } }
+            .onChange(of: online) { _, online in if online { restore(); consumeSessionRoute(); synchronizeTerminals() } }
             .onChange(of: layout.state) { _, _ in
                 guard layout.loaded else { return }
-                saveLayout(); layout.synchronizeTerminals(model: model)
-                if layout.window?.isKeyWindow == true { model.recordSessionSelection(layout.state.selectedSessionID) }
+                saveLayout(); synchronizeTerminals()
+                if layout.window?.isKeyWindow == true, !showingChanges { model.recordSessionSelection(layout.state.selectedSessionID) }
             }
+            // The checkout can also become available, or disappear, while Changes is selected.
+            .onChange(of: showingChanges) { _, _ in if layout.loaded { synchronizeTerminals() } }
             .onChange(of: projectModel.slice.worktrees.map(\.id)) { _, ids in
                 if let pendingWorktree, ids.contains(pendingWorktree.id) { self.pendingWorktree = nil }
             }
             .onChange(of: projectModel.slice.sessions) { previous, _ in
                 if layout.loaded {
                     reconcileSelection(previousSessions: previous)
-                    layout.synchronizeTerminals(model: model)
-                    if layout.window?.isKeyWindow == true { model.recordSessionSelection(layout.state.selectedSessionID) }
+                    synchronizeTerminals()
+                    if layout.window?.isKeyWindow == true, !showingChanges { model.recordSessionSelection(layout.state.selectedSessionID) }
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { notification in
                 guard let window = notification.object as? NSWindow, window === layout.window else { return }
                 model.recordRecentProject(projectID)
-                model.recordSessionSelection(layout.state.selectedSessionID)
+                if !showingChanges { model.recordSessionSelection(layout.state.selectedSessionID) }
             }
             // Color wells report every step of a drag; apply the settled value.
             .onReceive(model.$terminalStyle.debounce(for: .milliseconds(120), scheduler: RunLoop.main)) { style in
@@ -402,7 +415,8 @@ private struct ProjectWindowContent: View, Equatable {
                 case "search-sessions":
                     layout.state.sidebarVisible = true
                     if layout.state.sidebarMode == .repositories { repositorySearchFocused = true } else { searchFocused = true }
-                case "find": if let id = layout.state.selectedSessionID { layout.controllers[id]?.find() }
+                case "changes": if hasChangesView { showChanges(!layout.state.showsChanges) }
+                case "find": if !showingChanges, let id = layout.state.selectedSessionID { layout.controllers[id]?.find() }
                 case "font-bigger": if let id = layout.state.selectedSessionID { layout.controllers[id]?.adjustFontSize(by: 1) }
                 case "font-smaller": if let id = layout.state.selectedSessionID { layout.controllers[id]?.adjustFontSize(by: -1) }
                 case "font-reset": if let id = layout.state.selectedSessionID { layout.controllers[id]?.resetFontSize() }
@@ -414,6 +428,25 @@ private struct ProjectWindowContent: View, Equatable {
                 default: break
                 }
             }
+    }
+
+    // MARK: Changes
+
+    /// The selected checkout can show commits and diffs: it exists and Git tracks it.
+    private var hasChangesView: Bool {
+        guard !isSuspended, let project, let folder = selectedFolder, let path = layout.selectedWorktreePath else { return false }
+        let row = checkout(folder: folder, path: path, project: project)
+        // A registered folder inside a repository has a row, but Git lists only the checkout around it.
+        return row.isRepository && row.availability == .available && inventory(for: folder)?.entries.contains { $0.path == row.path } == true
+    }
+    private var showingChanges: Bool { layout.state.showsChanges && hasChangesView }
+    private func synchronizeTerminals() {
+        layout.showingChanges = showingChanges
+        layout.synchronizeTerminals(model: model)
+    }
+    private func showChanges(_ shown: Bool) {
+        layout.state.showsChanges = shown
+        if !shown, let id = layout.state.selectedSessionID { selectSession(id) }
     }
 
     // MARK: Checkouts
@@ -1025,6 +1058,15 @@ private struct ProjectWindowContent: View, Equatable {
     private func header(_ project: Project) -> some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 3) { Text(project.name).font(.headline); Text(model.setName(project.presetSetID)).font(.caption).foregroundStyle(.secondary) }
+            if hasChangesView {
+                Picker("View", selection: Binding(get: { layout.state.showsChanges }, set: { showChanges($0) })) {
+                    // The sidebar has a Sessions button too; these say which one this is.
+                    Text("Sessions").accessibilityLabel("Checkout sessions").tag(false)
+                    Text("Changes").accessibilityLabel("Checkout changes").tag(true)
+                }.pickerStyle(.segmented).labelsHidden().fixedSize().padding(.leading, 12)
+                    .help("Switch between this checkout’s sessions and its commits and diffs (⇧⌘C)")
+                    .accessibilityIdentifier("checkout.view")
+            }
             Spacer()
             if let folder = selectedFolder {
                 let row = layout.selectedWorktreePath.map { checkout(folder: folder, path: $0, project: project) }
@@ -1074,6 +1116,10 @@ private struct ProjectWindowContent: View, Equatable {
                 let pending = layout.pendingTabs.filter { $0.folderID == folder.id && $0.path == path }
                 let selectedPending = pending.first { $0.id == layout.state.selectedSessionID }
                 let selectedID = selectedPending?.id ?? WorktreeSessions.selection(in: sessions, selectedID: layout.state.selectedSessionID)
+                if showingChanges {
+                    WorktreeChangesView(changes: layout.changesModel(folderID: folder.id, path: row.path), row: row, isWindowVisible: { layout.window?.occlusionState.contains(.visible) != false })
+                        .id(row.path)
+                } else {
                 VStack(spacing: 0) {
                     if !sessions.isEmpty || !pending.isEmpty {
                         SessionStrip(pendingTabs: pending, selectPending: { layout.state.selectedSessionID = $0 }, sessions: sessions, project: project, keepFinishedSessions: projectModel.slice.keepFinishedSessions, close: { requestCloseTab($0) }, move: { source, target in
@@ -1097,6 +1143,7 @@ private struct ProjectWindowContent: View, Equatable {
                     } else {
                         checkoutEmptyState(row, folder: folder, hasFinished: !WorktreeSessions.finished(sessions).isEmpty)
                     }
+                }
                 }
             } else {
                 repositoryOverview(folder, project: project)
@@ -1205,7 +1252,7 @@ private struct ProjectWindowContent: View, Equatable {
         let previous = WorktreeSessions.sessions(previousSessions, folder: folder, path: path, worktrees: worktreeRecords, canonicalize: projectModel.canonical)
         let next = WorktreeSessions.selection(in: openSessions(in: folder, path: path), selectedID: layout.state.selectedSessionID, previousOrder: previous.map(\.id))
         guard next != layout.state.selectedSessionID else { return }
-        if let next { selectSession(next) } else { layout.state.selectedSessionID = nil }
+        if let next { selectSession(next, reveal: !layout.state.showsChanges) } else { layout.state.selectedSessionID = nil }
     }
     private var openTabs: [Session] {
         if let folder = selectedFolder, let path = layout.selectedWorktreePath { return openSessions(in: folder, path: path) }
@@ -1214,6 +1261,8 @@ private struct ProjectWindowContent: View, Equatable {
     /// Closing a tab stops its session, so confirm before ending work in
     /// progress. A shell waiting at its own prompt closes without asking.
     private func closeCurrentTab() {
+        // The tab ⌘W would close is behind the Changes view, so go back to it instead.
+        if showingChanges { showChanges(false); return }
         guard closingTab == nil, !checkingTab else { return }
         if let id = layout.state.selectedSessionID, layout.pendingTabs.contains(where: { $0.id == id }) {
             layout.pendingTabs.removeAll { $0.id == id }
@@ -1359,19 +1408,19 @@ private struct ProjectWindowContent: View, Equatable {
         expandSidebar(folderID: folderID, path: path)
         let remembered = path.flatMap { layout.state.lastSelectedSessionByCheckout[projectModel.canonical($0)] }
         layout.selectCheckout(folderID: folderID, path: path, sessions: path.map { openSessions(in: folder, path: $0) } ?? [], remembered: remembered)
-        if let id = layout.state.selectedSessionID { markRead(id) }
+        if !showingChanges, let id = layout.state.selectedSessionID { markRead(id) }
     }
-    private func selectSession(_ id: UUID) {
+    private func selectSession(_ id: UUID, reveal: Bool = true) {
         guard let session = projectSession(id), session.projectID == projectID else { return }
         let location = checkout(of: session)
-        layout.selectSession(id, folderID: location.folderID, path: location.path)
+        layout.selectSession(id, folderID: location.folderID, path: location.path, reveal: reveal)
         if let path = location.path { layout.state.lastSelectedSessionByCheckout[projectModel.canonical(path)] = id }
         if layout.state.sidebarMode == .sessions, let group = layout.state.selectedGroupID, group != session.groupID { layout.state.selectedGroupID = nil }
         if let folderID = location.folderID {
             expandSidebar(folderID: folderID, path: location.path)
             sidebarReveal = SidebarReveal(row: location.path.map { .worktree(folderID, $0) } ?? .repository(folderID))
         }
-        markRead(id)
+        if !showingChanges { markRead(id) }
     }
     private func beginRename(_ session: Session) {
         renameTitle = session.title
@@ -1452,7 +1501,7 @@ private struct ProjectWindowContent: View, Equatable {
                 let stillSelected = layout.state.selectedSessionID == pending.id
                 layout.pendingTabs.removeAll { $0.id == pending.id }
                 if stillSelected {
-                    layout.selectSession(session.id, folderID: folder.id, path: row.path)
+                    layout.selectSession(session.id, folderID: folder.id, path: row.path, reveal: !layout.state.showsChanges)
                     layout.state.lastSelectedSessionByCheckout[projectModel.canonical(row.path)] = session.id
                 }
             } catch {
@@ -1620,7 +1669,7 @@ private struct ProjectWindowContent: View, Equatable {
         if let folderID = layout.state.selectedFolderID { expandRepository(folderID) }
         reconcileSelection()
         layout.state.wasOpen = true; model.projectOpened(projectID); saveLayout()
-        layout.synchronizeTerminals(model: model)
+        synchronizeTerminals()
         consumeSessionRoute()
         consumeProjectRoute()
     }

@@ -40,6 +40,7 @@ import ChauffeurTerminalGhostty
                 Button("Next Sidebar Item") { command("sidebar-next") }.keyboardShortcut(.downArrow, modifiers: .command)
                 Button("Previous Sidebar Item") { command("sidebar-previous") }.keyboardShortcut(.upArrow, modifiers: .command)
                 Button("Filter Sidebar…") { command("search-sessions") }.keyboardShortcut("k")
+                Button("Show Sessions or Changes") { command("changes") }.keyboardShortcut("c", modifiers: [.command, .shift])
                 Button("Find in Terminal…") { command("find") }.keyboardShortcut("f")
                 Button("Next Attention Item") { command("attention") }.keyboardShortcut("a", modifiers: [.command, .shift])
             }

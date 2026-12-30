@@ -28,7 +28,7 @@ public actor WorktreeManager {
     private(set) var gitInvocations = 0
     /// Git runs checkout filters such as `git-lfs` from this search path, so it
     /// must include where the user installed them (for example /opt/homebrew/bin).
-    private let searchPath: String
+    let searchPath: String
     public init(root: URL, legacyRoots: [URL] = [], searchPath: String = "/usr/bin:/bin") {
         self.root = URL(fileURLWithPath: Paths.canonical(root.path))
         self.legacyRoots = legacyRoots.map { URL(fileURLWithPath: Paths.canonical($0.path)) }
@@ -417,7 +417,7 @@ public actor WorktreeManager {
         return fewest
     }
     /// The base branch and its remote branch, each only when it exists.
-    private func baseRefs(at path: String, base: String) async -> [String] {
+    func baseRefs(at path: String, base: String) async -> [String] {
         let local = "refs/heads/\(base)"
         var refs: [String] = []
         if (try? await git(path, ["rev-parse", "--verify", "--quiet", "--end-of-options", local])) != nil { refs.append(local) }
