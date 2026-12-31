@@ -3,6 +3,17 @@ import Testing
 @testable import ChauffeurRemoteProtocol
 
 struct WorktreeChangesParsingTests {
+    /// A path can be removed from Git and still be on disk. The IDs also used to crash optimized builds: check with `swift test -c release`.
+    @Test func trackedAndUntrackedEntriesOfOnePathHaveTheirOwnIDs() throws {
+        for path in ["a.txt", "docs/advisor.md", "Prototypes/claude_advisor_probe.py"] {
+            var changeset = Changeset()
+            changeset.files = [ChangedFile(path: path, status: .deleted), ChangedFile(path: path, status: .added)]
+            changeset.files[1].untracked = true
+            let decoded = try JSONDecoder().decode(Changeset.self, from: JSONEncoder().encode(changeset))
+            #expect(decoded.files.map(\.id) == [path, "untracked\0\(path)"])
+        }
+    }
+
     @Test func numbersLinesAndKeepsContentThatLooksLikeHeaders() {
         let diff = ParsedDiff(FilePatch(text: "diff --git a/x b/x\nold mode 100644\nnew mode 100755\n--- a/x\n+++ b/x\n@@ -3,3 +3,3 @@ func x() {\n same\n--- old\n+++ new\n\n\\ No newline at end of file\n@@ -20 +20,0 @@\n-gone\n", truncated: false))
         #expect(diff.hunks == 2 && diff.additions == 1 && diff.deletions == 2 && diff.modeChange == "100644 → 100755")

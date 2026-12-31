@@ -33,7 +33,7 @@ struct FileDiffScreen: View {
         let file = index.map { files[$0] }
         content(file)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .reviewTitle(file?.name ?? (fileID.split(separator: "\0").first.map { ($0 as NSString).lastPathComponent } ?? ""), subtitle: file?.place ?? model.name(of: review))
+            .reviewTitle(file?.name ?? (fileID.split(separator: "\0").last.map { ($0 as NSString).lastPathComponent } ?? ""), subtitle: file?.place ?? model.name(of: review))
             .toolbar {
                 ToolbarItemGroup(placement: .bottomBar) {
                     Button("Previous File", systemImage: "chevron.up") { show(files, (index ?? position) - 1) }

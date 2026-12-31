@@ -109,7 +109,8 @@ public struct ChangedFile: Codable, Equatable, Hashable, Sendable, Identifiable 
     /// Set when the entry is a submodule rather than a file.
     public var submodule: SubmoduleChange?
     /// A path can be listed twice: removed from Git, and still on disk as an untracked file.
-    public var id: String { untracked ? path + "\0untracked" : path }
+    /// The marker goes first: Swift 6.2.4 miscompiles appending a short literal that starts with NUL in optimized builds, which crashed.
+    public var id: String { untracked ? "untracked\0" + path : path }
     public init(path: String, status: Status) { self.path = path; self.status = status }
 }
 
