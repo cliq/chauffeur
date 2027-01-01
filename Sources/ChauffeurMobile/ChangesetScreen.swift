@@ -110,10 +110,11 @@ struct ChangesetScreen: View {
 
     @ViewBuilder
     private func submodule(_ entry: ChangedFile, _ change: SubmoduleChange) -> some View {
-        Text(change.summary(removed: entry.status == .deleted)).font(.footnote).foregroundStyle(.secondary)
+        Text(entry.submoduleSummary).font(.footnote).foregroundStyle(.secondary)
+        if let note = entry.submoduleNote { Text(note).font(.footnote).foregroundStyle(.secondary) }
         ForEach(change.commits) { commit in
             NavigationLink(value: MobileRoute.changeset(review, .commit(sha: commit.sha, repository: entry.path))) {
-                CommitRow(sha: commit.sha, subject: commit.subject, date: commit.date, isUnpushed: commit.unpushed == true)
+                CommitRow(sha: commit.sha, subject: commit.subject, date: commit.date, isPushed: commit.unpushed.map { !$0 })
             }
         }
         if change.commitCount > change.commits.count {

@@ -16,7 +16,7 @@ struct WorktreeChangesView: View {
         GeometryReader { proxy in
             let limit = max(250, min(700, proxy.size.width - 340)), width = min(max(listWidth, 250), limit)
             HStack(spacing: 0) {
-                CommitListView(changes: changes, row: row).frame(width: width)
+                CommitListView(changes: changes, row: row, isNarrow: width < 360).frame(width: width)
                 Divider()
                 ChangesetView(changes: changes, row: row).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -49,6 +49,8 @@ struct WorktreeChangesView: View {
 private struct CommitListView: View {
     @ObservedObject var changes: WorktreeChangesModel
     let row: CheckoutRow
+    /// Leaves room for commit subjects by showing push marks without their words.
+    let isNarrow: Bool
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -58,7 +60,11 @@ private struct CommitListView: View {
                 if let base = changes.history?.baseBranch { Text("› \(base)").foregroundStyle(.secondary).lineLimit(1) }
                 Spacer()
                 if let count = changes.history?.branchCommitCount, changes.history?.baseBranch != nil {
-                    Text(WorktreeChangesModel.count(count, "commit")).font(.caption).foregroundStyle(.secondary)
+                    Text(WorktreeChangesModel.count(count, "commit")).font(.caption).foregroundStyle(.secondary).fixedSize()
+                }
+                if let count = changes.history?.unpushedCount {
+                    Text(count > 0 ? "\(count) not pushed" : "All pushed").font(.caption).foregroundStyle(count > 0 ? ChangesPalette.unpushed : .secondary)
+                        .fixedSize().accessibilityIdentifier("changes.unpushedCount")
                 }
             }.padding(.horizontal, 14).frame(height: 36)
             Divider()
@@ -74,7 +80,7 @@ private struct CommitListView: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     if let error = changes.historyError { Text(error).font(.caption).foregroundStyle(.orange).padding(8) }
                     if history.uncommittedFiles > 0 {
-                        summaryRow(.uncommitted, "Uncommitted changes", WorktreeChangesModel.count(history.uncommittedFiles, "changed file"), "pencil")
+                        summaryRow(.uncommitted, "Uncommitted changes", history.uncommittedSummary, "pencil")
                     }
                     if changes.showsBranch {
                         summaryRow(.branch, "All changes since \(history.baseBranch ?? "")", WorktreeChangesModel.count(history.branchCommitCount, "commit"), "square.stack.3d.up")
@@ -156,12 +162,12 @@ private struct CommitListView: View {
                         ForEach(commit.refs, id: \.self) { RefBadge(ref: $0).layoutPriority($0.kind == .head ? 2 : 1) }
                         Spacer(minLength: 4)
                         Text(commit.authorDate.formatted(date: .numeric, time: .omitted)).foregroundStyle(.secondary).fixedSize()
-                        Image(systemName: "arrow.up.right").font(.caption2.bold()).opacity(history.unpushed.contains(commit.sha) ? 1 : 0)
-                            .help("Not pushed").accessibilityLabel("Not pushed").accessibilityHidden(!history.unpushed.contains(commit.sha))
                     }.font(.caption)
                     HStack(spacing: 7) {
                         Text(commit.shortSHA).font(.system(.caption, design: .monospaced)).foregroundStyle(.secondary).fixedSize()
                         Text(commit.subject).lineLimit(1).foregroundStyle(older ? .secondary : .primary)
+                        Spacer(minLength: 0)
+                        PushBadge(isPushed: history.isPushed(commit.sha), isCompact: isNarrow)
                     }
                 }
             }.padding(.trailing, 8).padding(.leading, 6).frame(height: 50)
@@ -196,6 +202,26 @@ private struct AuthorBadge: View {
     }
 }
 
+/// Says whether a remote branch holds a commit, or nothing when that isn't known.
+private struct PushBadge: View {
+    let isPushed: Bool?
+    var isCompact = false
+    var body: some View {
+        switch isPushed {
+        case false?:
+            HStack(spacing: 3) {
+                Image(systemName: "arrow.up")
+                if !isCompact { Text("Not pushed") }
+            }.font(.caption2.weight(.semibold)).foregroundStyle(ChangesPalette.unpushed)
+                .padding(.horizontal, 5).padding(.vertical, 1).overlay(RoundedRectangle(cornerRadius: 4).stroke(ChangesPalette.unpushed.opacity(0.6))).fixedSize()
+                .help("Not pushed: no remote branch has this commit").accessibilityElement(children: .ignore).accessibilityLabel("Not pushed")
+        case true?:
+            Image(systemName: "checkmark.icloud").font(.caption2).foregroundStyle(.secondary).help("Pushed").accessibilityLabel("Pushed")
+        case nil: EmptyView()
+        }
+    }
+}
+
 private struct RefBadge: View {
     let ref: CommitSummary.Ref
     var body: some View {
@@ -216,6 +242,8 @@ private struct RefBadge: View {
 private enum ChangesPalette {
     /// The light accent in both appearances: white text on the dark one is too faint.
     static let accent = Color(red: 0.714, green: 0.357, blue: 0.173)
+    /// Text on the list's background, so it follows the appearance.
+    static let unpushed = Color.accentColor
 }
 
 @MainActor private func copyToPasteboard(_ text: String) {
@@ -349,6 +377,7 @@ private struct ChangesetRow: View {
                     Text(commit.subject).lineLimit(1)
                     Spacer()
                     Text(commit.author).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    PushBadge(isPushed: commit.unpushed.map { !$0 })
                     Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.secondary)
                 }.padding(.horizontal, 16).padding(.vertical, 5).contentShape(Rectangle())
             }.buttonStyle(.plain).help("Show only this submodule commit").accessibilityIdentifier("changes.submoduleCommit.\(commit.sha)")

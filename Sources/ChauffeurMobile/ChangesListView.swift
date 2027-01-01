@@ -26,7 +26,7 @@ struct ChangesListView: View {
             if history.uncommittedFiles > 0 || !history.branchCommits.isEmpty {
                 Section {
                     if history.uncommittedFiles > 0 {
-                        summary("Uncommitted changes", ChangesText.count(history.uncommittedFiles, "changed file"), target: .uncommitted)
+                        summary("Uncommitted changes", history.uncommittedSummary, target: .uncommitted)
                             .accessibilityIdentifier("changes-uncommitted")
                     }
                     if history.mergeBase != nil, !history.branchCommits.isEmpty {
@@ -86,7 +86,7 @@ struct ChangesListView: View {
     private func commits(_ commits: [CommitSummary], history: WorktreeHistory, dimmed: Bool) -> some View {
         ForEach(commits) { commit in
             NavigationLink(value: MobileRoute.changeset(review, .commit(sha: commit.sha))) {
-                CommitRow(sha: commit.sha, subject: commit.subject, date: commit.authorDate, isUnpushed: history.unpushed.contains(commit.sha), dimmed: dimmed)
+                CommitRow(sha: commit.sha, subject: commit.subject, date: commit.authorDate, isPushed: history.isPushed(commit.sha), dimmed: dimmed)
             }
         }
     }
@@ -97,7 +97,8 @@ struct CommitRow: View {
     let sha: String
     let subject: String
     let date: Date?
-    let isUnpushed: Bool
+    /// `nil` when it isn't known.
+    let isPushed: Bool?
     var dimmed = false
 
     var body: some View {
@@ -105,7 +106,7 @@ struct CommitRow: View {
             Text(subject)
                 .foregroundStyle(dimmed ? .secondary : .primary)
                 .lineLimit(3)
-            Text("\(Text(sha.prefix(8)).font(.caption.monospaced()))\(details)")
+            Text("\(Text(sha.prefix(8)).font(.caption.monospaced()))\(when)\(pushState)")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
@@ -116,8 +117,14 @@ struct CommitRow: View {
         .accessibilityIdentifier("changes-commit-\(sha)")
     }
 
-    private var details: String {
-        (date.map { " · " + Self.when($0) } ?? "") + (isUnpushed ? " · not pushed" : "")
+    private var when: String { date.map { " · " + Self.when($0) } ?? "" }
+
+    private var pushState: Text {
+        switch isPushed {
+        case true?: Text(" · pushed")
+        case false?: Text(" · \(Text("not pushed").foregroundStyle(.orange).fontWeight(.semibold))")
+        case nil: Text("")
+        }
     }
 
     /// The time for today's commits, otherwise the day.

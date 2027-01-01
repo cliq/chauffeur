@@ -17,8 +17,9 @@ struct WorktreeChangesTests {
         let history = try await repo.reader.history(at: repo.path, baseBranch: "main", bases: ["refs/heads/main", "refs/remotes/origin/main"], olderLimit: 10)
         #expect(history.branchCommits.map(\.subject) == ["Second", "First"] && history.branchCommitCount == 2)
         #expect(history.olderCommits.map(\.subject) == ["Base"] && !history.hasMoreOlder)
-        #expect(history.unpushed == [history.branchCommits[0].sha])
-        #expect(history.uncommittedFiles == 1)
+        #expect(history.unpushed == [history.branchCommits[0].sha] && history.unpushedCount == 1)
+        #expect(history.isPushed(history.branchCommits[0].sha) == false && history.isPushed(history.branchCommits[1].sha) == true)
+        #expect(history.uncommittedFiles == 1 && history.uncommittedSummary == "1 changed file")
         #expect(history.branchCommits[0].refs == [.init(.head, "HEAD"), .init(.branch, "feature")])
         #expect(history.branchCommits[1].refs == [.init(.remote, "origin/feature")])
         #expect(history.mergeBase == history.olderCommits.first?.sha)
@@ -161,8 +162,57 @@ struct WorktreeChangesTests {
         try await repo.git(["-c", "protocol.file.allow=always", "submodule", "add", "-q", library.path, "lib"])
         try await repo.commit("Add library", [:])
         try await repo.nested("lib").git(["reset", "-q", "--hard", "HEAD~1"])
-        let change = try #require(try await repo.reader.changeset(at: repo.path, source: .uncommitted).files.first?.submodule)
-        #expect(change.commits.isEmpty && change.droppedCommits == 1)
+        func history() async throws -> WorktreeHistory { try await repo.reader.history(at: repo.path, baseBranch: nil, bases: [], olderLimit: 10) }
+        let entry = try #require(try await repo.reader.changeset(at: repo.path, source: .uncommitted).files.first)
+        #expect(entry.submodule?.commits.isEmpty == true && entry.submodule?.droppedCommits == 1)
+        #expect(entry.submoduleSummary.contains("1 commit behind the recorded") && entry.submoduleNote != nil)
+        var current = try await history()
+        #expect(current.uncommittedSummary == "1 submodule behind its recorded commit")
+        // Without a remote there is nothing to push to, so no commit is called pushed or not.
+        #expect(current.unpushedCount == nil && current.isPushed(current.olderCommits[0].sha) == nil)
+
+        // An edit inside it is work of its own.
+        try repo.nested("lib").write("lib.txt", "edited\n")
+        let edited = try #require(try await repo.reader.changeset(at: repo.path, source: .uncommitted).files.first)
+        #expect(edited.submoduleNote == nil)
+        current = try await history()
+        #expect(current.onlyOutdatedSubmodules == false && current.uncommittedSummary == "1 changed submodule")
+        try repo.write("loose file.txt", "loose\n")
+        current = try await history()
+        #expect(current.uncommittedFiles == 2 && current.uncommittedSummary == "1 changed file and 1 submodule")
+
+        // Going back on purpose, staged or committed, is an ordinary change.
+        try await repo.nested("lib").git(["checkout", "-q", "--", "."])
+        try await repo.git(["add", "lib"])
+        let staged = try #require(try await repo.reader.changeset(at: repo.path, source: .uncommitted).files.first { $0.submodule != nil })
+        #expect(staged.submodule?.droppedCommits == 1 && staged.submoduleNote == nil && staged.submoduleSummary.contains("no longer included"))
+        current = try await history()
+        #expect(current.uncommittedSubmodules == 1 && current.onlyOutdatedSubmodules == false)
+        try await repo.commit("Go back", [:])
+        let committed = try await repo.reader.changeset(at: repo.path, source: .commit(sha: repo.head(), repository: nil))
+        let back = try #require(committed.files.first { $0.submodule != nil })
+        #expect(back.submoduleNote == nil && back.submoduleSummary.contains("no longer included"))
+    }
+
+    @Test func submoduleWithNewCommitsIsNotCalledOutdated() async throws {
+        let repo = try await Repo(), library = try await Repo(); defer { repo.cleanup(); library.cleanup() }
+        try await library.commit("One", ["lib.txt": "one\n"])
+        try await repo.git(["-c", "protocol.file.allow=always", "submodule", "add", "-q", library.path, "a folder/\u{301}lib"])
+        try await repo.commit("Add library", [:])
+        try await repo.nested("a folder/\u{301}lib").commit("Two", ["lib.txt": "two\n"])
+        var history = try await repo.reader.history(at: repo.path, baseBranch: nil, bases: [], olderLimit: 10)
+        #expect(history.uncommittedSubmodules == 1 && history.onlyOutdatedSubmodules == false && history.uncommittedSummary == "1 changed submodule")
+        // Recorded, then left behind: the same path is now found to be outdated.
+        try await repo.commit("Update library", [:])
+        try await repo.nested("a folder/\u{301}lib").git(["checkout", "-q", "HEAD~1"])
+        history = try await repo.reader.history(at: repo.path, baseBranch: nil, bases: [], olderLimit: 10)
+        #expect(history.uncommittedSubmodules == 1 && history.onlyOutdatedSubmodules == true)
+    }
+
+    @Test func summaryFromAnOlderRuntimeCountsFilesOnly() throws {
+        var history = WorktreeHistory(); history.uncommittedFiles = 2; history.unpushed = ["a"]
+        let decoded = try JSONDecoder().decode(WorktreeHistory.self, from: JSONEncoder().encode(history))
+        #expect(decoded.uncommittedSummary == "2 changed files" && decoded.isPushed("a") == false && decoded.isPushed("b") == nil)
     }
 
     @Test func requestsCannotReachOutsideTheCheckout() async throws {

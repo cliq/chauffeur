@@ -69,7 +69,8 @@ import ChauffeurRemoteProtocol
             guard let selection, isListed(selection.listed) else { select(defaultSelection); return }
             // A commit never changes, but a submodule it needs can be checked out or updated later.
             if selection.listed == .uncommitted || changeset == nil || changesetError != nil || source(selection) != changesetSource
-                || changeset?.files.contains(where: { $0.submodule?.unavailable != nil }) == true { await reload() }
+                // Its commits can be pushed later too.
+                || changeset?.files.contains(where: { $0.submodule?.unavailable != nil || $0.submodule?.commits.contains { $0.unpushed == true } == true }) == true { await reload() }
         } catch is CancellationError {} catch {
             guard !Task.isCancelled else { return }
             historyError = error.localizedDescription
@@ -213,7 +214,8 @@ import ChauffeurRemoteProtocol
             add(.file(file))
             guard expanded.contains(file.id) else { continue }
             if let change = file.submodule {
-                add(.summary(change.summary(removed: file.status == .deleted)))
+                add(.summary(file.submoduleSummary))
+                if let note = file.submoduleNote { add(.message(note)) }
                 for commit in change.commits { add(.submoduleCommit(commit, repository: file.path)) }
                 if change.commitCount > change.commits.count { add(.message("\(change.commitCount - change.commits.count) older commits aren’t listed.")) }
                 if let reason = change.unavailable { add(.message(reason)) }

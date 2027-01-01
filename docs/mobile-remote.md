@@ -196,8 +196,8 @@ and opens in the reader's Source view.
 
 **Reviewing changes**: **More → Changes** in a session's terminal opens the
 checkout the session runs in, as the Mac's Changes view does: uncommitted
-changes, everything since the base branch, and the commits, with those not
-pushed yet marked. A commit shows its message and changed files; tapping a file
+changes, everything since the base branch, and the commits, each marked as
+pushed or not pushed when the repository has remote branches. A commit shows its message and changed files; tapping a file
 shows its diff with long lines wrapped, and the arrows below go through the
 other files. A changed submodule has a section of its own with the commits it
 gained, which open too, and the files changed inside it. The view is read-only.

@@ -74,7 +74,27 @@ public struct WorktreeHistory: Codable, Equatable, Sendable {
     public var unpushed: Set<String> = []
     /// Files with changes to commit; a changed submodule counts once.
     public var uncommittedFiles = 0
+    /// How many of `uncommittedFiles` are submodules; `nil` from a runtime that does not tell them apart.
+    public var uncommittedSubmodules: Int?
+    /// Whether all there is to commit is submodules checked out at an older commit than the recorded one, with nothing edited.
+    public var onlyOutdatedSubmodules: Bool?
+    /// Commits no remote branch holds, listed or not; `nil` when there are no remote branches, or too many commits to tell.
+    public var unpushedCount: Int?
     public init() {}
+
+    /// Whether a remote branch holds a listed commit; `nil` when that isn't known.
+    public func isPushed(_ sha: String) -> Bool? {
+        unpushed.contains(sha) ? false : unpushedCount == nil ? nil : true
+    }
+    /// What there is to commit, in a few words.
+    public var uncommittedSummary: String {
+        let submodules = uncommittedSubmodules ?? 0, files = uncommittedFiles - submodules
+        if onlyOutdatedSubmodules == true {
+            return submodules == 1 ? "1 submodule behind its recorded commit" : "\(submodules) submodules behind their recorded commits"
+        }
+        if submodules == 0 { return ChangesText.count(files, "changed file") }
+        return files == 0 ? ChangesText.count(submodules, "changed submodule") : "\(ChangesText.count(files, "changed file")) and \(ChangesText.count(submodules, "submodule"))"
+    }
 }
 
 /// What a changeset shows.
@@ -135,6 +155,8 @@ public struct SubmoduleChange: Codable, Equatable, Hashable, Sendable {
     public var commitCount = 0
     /// Commits the new version no longer has, as after a reset or a switch of branches.
     public var droppedCommits = 0
+    /// Whether it is only checked out at an older commit than the recorded one, with no move staged; `nil` when that wasn't checked.
+    public var isOutdated: Bool?
     /// Whether the submodule has work its own repository has not committed.
     public var hasUncommittedChanges = false
     /// Why its files are not listed.
@@ -250,8 +272,23 @@ extension ParsedDiff {
     }
 }
 
+extension ChangedFile {
+    /// How a submodule moved; empty for a file.
+    public var submoduleSummary: String {
+        guard let submodule else { return "" }
+        guard submodule.isOutdated == true, let from = submodule.from, let to = submodule.to else { return submodule.summary(removed: status == .deleted) }
+        return "Submodule checked out at \(to.prefix(8)), \(ChangesText.count(submodule.droppedCommits, "commit")) behind the recorded \(from.prefix(8))"
+            + (submodule.hasUncommittedChanges ? ", uncommitted changes" : "")
+    }
+    /// Explains a submodule that differs although nobody edited it.
+    public var submoduleNote: String? {
+        guard let submodule, submodule.isOutdated == true, !submodule.hasUncommittedChanges else { return nil }
+        return "No files were edited in this submodule. The differences below are the newer commits it is missing, usually after a pull or a switch of branches that didn’t update it. “git submodule update” checks out the recorded commit."
+    }
+}
+
 extension SubmoduleChange {
-    public func summary(removed: Bool) -> String {
+    func summary(removed: Bool) -> String {
         func short(_ sha: String?) -> String { sha.map { String($0.prefix(8)) } ?? "none" }
         if removed { return "Submodule removed, was at \(short(from))" }
         var parts = [from == nil ? "Submodule added at \(short(to))" : from == to ? "Submodule at \(short(to))" : "Submodule \(short(from)) → \(short(to))"]

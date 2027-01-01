@@ -81,13 +81,18 @@ selected commit and open files. ⌘W, or selecting a session, returns to the ter
 The list on the left holds, from the top:
 
 - **Uncommitted changes**, when there are any: staged, unstaged and untracked files. Work that is
-  staged but undone again on disk is listed as it was staged.
+  staged but undone again on disk is listed as it was staged. Changed submodules are counted
+  apart from files, and when they are the only difference and just sit at an older commit than
+  the one recorded, the row says so.
 - **All changes since** the base branch: the whole branch as one diff, without
   uncommitted work.
-- The branch's commits, the same ones the sidebar counts as not merged. An arrow marks
-  commits no remote branch has yet.
+- The branch's commits, the same ones the sidebar counts as not merged.
 - Older history, already in the base branch. The main checkout has no base, so it only
   shows its history, by month.
+
+Each commit says **Not pushed** when no remote branch has it, or shows a cloud with a check mark
+when one does, and the top of the list counts those not pushed. This follows the remote branches
+as of the last fetch or push. A repository without remote branches shows neither.
 
 The arrow keys move through the list. The right side shows the selected commit's details,
 message and files. Click a file to open or close its diff. A merge commit is compared
@@ -98,6 +103,9 @@ A changed submodule is listed with the commits it gained, followed by the files 
 changed inside it. This also covers commits and edits in a submodule that the parent
 repository has not recorded yet. Click one of its commits to see only that commit. When
 the submodule is not checked out in this worktree, or lacks the commit, the view says so.
+A pull or a switch of branches does not update submodules by itself. One left behind shows the
+newer commits' work as removed, with a note that nothing was edited; `git submodule update`
+checks out the recorded commit.
 Adding a submodule does not list its existing contents.
 
 A project folder inside a larger repository has no Changes view; add the repository itself.

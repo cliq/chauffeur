@@ -7,7 +7,7 @@ import ChauffeurRemoteProtocol
 /// still runs checkout filters to compare files on disk, as its own `status` does, and
 /// those can keep files of their own (`git-lfs` caches the objects it hashes).
 struct WorktreeChangesReader: Sendable {
-    static let branchCommitLimit = 500, fileLimit = 2000, submoduleCommitLimit = 100, submoduleDepth = 5, olderCommitLimit = 5000
+    static let branchCommitLimit = 500, fileLimit = 2000, submoduleCommitLimit = 100, submoduleDepth = 5, olderCommitLimit = 5000, unpushedLimit = 5000
     static let patchBytes = 1024 * 1024, listBytes = 32 * 1024 * 1024, countedFileBytes = 1024 * 1024, countedBytes = 32 * 1024 * 1024
     private static let commitFormat = ["%H", "%T", "%P", "%an", "%ae", "%at", "%cn", "%ce", "%ct", "%D", "%s"]
     /// Includes checkout filters such as `git-lfs`, which comparing files on disk can run.
@@ -53,11 +53,28 @@ struct WorktreeChangesReader: Sendable {
     func history(at path: String, baseBranch: String?, bases: [String], olderLimit: Int) async throws -> WorktreeHistory {
         var history = WorktreeHistory()
         _ = try await git(path, ["rev-parse", "--git-dir"])
-        var status = Self.fields(try await git(path, ["status", "--porcelain=v1", "-z", "--untracked-files=all", "--find-renames", "--ignore-submodules=none"], outputLimit: Self.listBytes))[...]
+        var status = Self.fields(try await git(path, ["status", "--porcelain=v2", "-z", "--untracked-files=all", "--find-renames", "--ignore-submodules=none"], outputLimit: Self.listBytes))[...]
+        var submodules = 0, moved: [(path: String, recorded: String)] = []
         while let entry = status.popFirst() {
             history.uncommittedFiles += 1
             // The name a file was renamed from follows it.
-            if entry.prefix(2).contains(where: { $0 == "R" || $0 == "C" }) { _ = status.popFirst() }
+            if entry.hasPrefix("2 ") { _ = status.popFirst() }
+            // `1 XY sub mH mI mW hH hI path`: the submodule state, three modes, then the objects in HEAD and the index.
+            // Split by bytes: a name starting with a combining mark would join the space before it.
+            let parts = entry.utf8.split(separator: UInt8(ascii: " "), maxSplits: 8).map { String(Substring($0)) }
+            guard !entry.hasPrefix("? "), parts.count == 9, parts[2].hasPrefix("S") || parts[3...5].contains("160000") else { continue }
+            submodules += 1
+            // Only another commit is checked out, with nothing staged or edited.
+            if parts[0] == "1", parts[1] == ".M", parts[2] == "SC.." { moved.append((parts[8], parts[7])) }
+        }
+        history.uncommittedSubmodules = submodules
+        history.onlyOutdatedSubmodules = !moved.isEmpty && moved.count == history.uncommittedFiles
+        // Only wording depends on this, so a check that fails doesn't keep the commits from being listed.
+        for entry in moved where history.onlyOutdatedSubmodules == true {
+            let directory = try? Self.directory(path, repository: entry.path)
+            let result = if let directory { try? await run(directory, ["merge-base", "--is-ancestor", "HEAD", entry.recorded]) } else { CommandResult?.none }
+            try Task.checkCancellation()
+            history.onlyOutdatedSubmodules = result?.status == 0
         }
         guard let head = await commit(path, "HEAD") else { return history }
         history.head = head
@@ -78,9 +95,10 @@ struct WorktreeChangesReader: Sendable {
             history.olderCommits = Array(older.prefix(limit))
         }
         if await line(path, ["for-each-ref", "--count=1", "--format=%(refname)", "refs/remotes/"]) != nil {
-            let unpushed = try await git(path, ["rev-list", "--max-count=5000", head, "--not", "--remotes"])
-            history.unpushed = Set(unpushed.split(separator: "\n").map(String.init))
-                .intersection((history.branchCommits + history.olderCommits).map(\.sha))
+            let unpushed = Set(try await git(path, ["rev-list", "--max-count=\(Self.unpushedLimit)", head, "--not", "--remotes"]).split(separator: "\n").map(String.init))
+            // At the limit, a commit missing from the list can still be unpushed.
+            history.unpushedCount = unpushed.count < Self.unpushedLimit ? unpushed.count : nil
+            history.unpushed = unpushed.intersection((history.branchCommits + history.olderCommits).map(\.sha))
         }
         return history
     }
@@ -233,18 +251,29 @@ struct WorktreeChangesReader: Sendable {
                                                    "--format=%H%x00%an%x00%at%x00%s", "--end-of-options", "\(from)..\(to)", "--"])
             let values = Self.fields(output)
             // Only a detail of the list, so the changes are still shown when it can't be read.
-            var unpushed: Set<String>?
+            var unpushed: Set<String>?, isCapped = false
             if await line(directory, ["for-each-ref", "--count=1", "--format=%(refname)", "refs/remotes/"]) != nil {
-                unpushed = (try? await git(directory, ["rev-list", "--max-count=5000", to, "--not", from, "--remotes"])).map { Set($0.split(separator: "\n").map(String.init)) }
+                unpushed = (try? await git(directory, ["rev-list", "--max-count=\(Self.unpushedLimit)", to, "--not", from, "--remotes"])).map { Set($0.split(separator: "\n").map(String.init)) }
+                isCapped = (unpushed?.count ?? 0) >= Self.unpushedLimit
                 try Task.checkCancellation()
+            }
+            func isUnpushed(_ sha: String) -> Bool? {
+                guard let unpushed else { return nil }
+                return unpushed.contains(sha) ? true : isCapped ? nil : false
             }
             change.commits = stride(from: 0, to: values.count - values.count % 4, by: 4).map { index in
                 .init(sha: values[index], author: values[index + 1], subject: values[index + 3], date: Double(values[index + 2]).map { Date(timeIntervalSince1970: $0) },
-                      unpushed: unpushed?.contains(values[index]))
+                      unpushed: isUnpushed(values[index]))
             }
             change.commitCount = change.commits.count < Self.submoduleCommitLimit ? change.commits.count
                 : await line(directory, ["rev-list", "--count", "--end-of-options", "\(from)..\(to)"]).flatMap(Int.init) ?? change.commits.count
             change.droppedCommits = await line(directory, ["rev-list", "--count", "--end-of-options", "\(to)..\(from)"]).flatMap(Int.init) ?? 0
+            if onDisk {
+                // A move that is staged was made on purpose.
+                let parent = try Self.directory(root, repository: file.repository), name = file.path.dropFirst(file.repository.map { $0.count + 1 } ?? 0)
+                let recorded = await line(parent, ["rev-parse", "--verify", "--quiet", ":0:\(name)"])
+                change.isOutdated = recorded == from && change.commits.isEmpty && change.droppedCommits > 0
+            }
         }
         return try await changes(root: root, repository: file.path, from: from, to: onDisk ? nil : change.to, depth: depth + 1)
     }
